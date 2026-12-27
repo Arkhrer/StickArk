@@ -13,7 +13,7 @@ const MODEL_SIZE: u32 = 1024; // the model only takes squares of this size
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 
 /// Which model finds the subject of the image.
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
 pub enum Method {
     /// Good and fast
     Ben3,

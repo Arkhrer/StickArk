@@ -1,4 +1,5 @@
-//! Makes stickers from start to finish.
+//! Makes stickers from start to finish, in two steps: the cutout, which takes
+//! seconds because of the AI models, and the effects, which are fast.
 
 use std::path::Path;
 
@@ -7,39 +8,38 @@ use image::RgbaImage;
 use rayon::prelude::*;
 
 use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
-use crate::engine::{Engine, Processor};
+use crate::engine::{Engine, Processor, Report};
 use crate::film::Film;
-use crate::fit::{Fitted, encode_to_fit};
+use crate::fit::encode_to_fit;
 use crate::fringes::clean_fringes;
-use crate::pack::FinishedSticker;
+use crate::pack::{AnimationInfo, FinishedSticker};
 use crate::picture::{
     FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, improve_cutouts, is_cutout,
 };
 use crate::prepare::{content_bounds, join_bounds};
 use crate::steady::steady;
-use crate::sticker::{Style, draw, make_sticker};
+use crate::sticker::{Style, draw};
 use crate::timing::{Shot, cut, find_loop, resample};
 
 /// WhatsApp refuses animations longer than this, in milliseconds,
 const MAX_LENGTH: u32 = 10_000;
 /// and larger than this, in bytes.
 const MAX_ANIMATION_BYTES: usize = 500_000;
-/// Below this quality, a person may prefer a shorter animation.
-const LOW_QUALITY: usize = 40;
 
-/// Everything a person can choose.
+/// Everything that changes the cutout. A new choice here means doing the slow
+/// step again, unlike a new `Style`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
-    pub style: Style,
     pub treatment: Treatment,
     /// Keep a white outline that came with the image.
     pub keep_outline: bool,
     /// Also clean images that already came without a background.
     pub clean: bool,
-    pub processor: Processor,
     pub timing: Timing,
 }
 
 /// Which part of an animation to use, in milliseconds.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Timing {
     pub start: u32,
     /// `None` goes to the end.
@@ -84,21 +84,66 @@ impl Content {
     }
 }
 
+/// An image, or all the frames of an animation, without the background.
+pub struct Cutout {
+    frames: Vec<RgbaImage>,
+    movement: Option<Movement>, // `None` in still images
+}
+
+struct Movement {
+    /// When each frame appears, by its position in `frames`.
+    shots: Vec<Shot>,
+    /// The part of the film that was used, in milliseconds.
+    start: u32,
+    end: u32,
+}
+
+impl Cutout {
+    /// Draws the effects and encodes the sticker.
+    pub fn dress(&self, style: &Style) -> Result<FinishedSticker> {
+        let mut stickers = draw_all(&self.frames, style)?;
+        let Some(movement) = &self.movement else {
+            return FinishedSticker::still(stickers.remove(0));
+        };
+        let fitted = encode_to_fit(&stickers, &movement.shots, MAX_ANIMATION_BYTES)
+            .context("it does not fit in 500 KB; choose a shorter part")?;
+        let seconds = (movement.end - movement.start) as f64 / 1000.0;
+        Ok(FinishedSticker {
+            file: fitted.file,
+            image: stickers.remove(0),
+            animation: Some(AnimationInfo {
+                start: movement.start,
+                end: movement.end,
+                rate: fitted.frames as f64 / seconds,
+                quality: fitted.quality,
+            }),
+        })
+    }
+}
+
+/// Makes cutouts, keeping the engine ready between one image and the next.
 pub struct Maker {
-    options: Options,
+    processor: Processor,
+    report: Report,
     engine: Option<Engine>, // started only if an image needs it
 }
 
 impl Maker {
-    pub fn new(options: Options) -> Self {
+    pub fn new(processor: Processor, report: Report) -> Self {
         Self {
-            options,
+            processor,
+            report,
             engine: None,
         }
     }
 
     /// Makes one sticker from each source, in the same order.
-    pub fn make(&mut self, sources: Vec<Source>) -> Result<Vec<FinishedSticker>> {
+    pub fn make(
+        &mut self,
+        sources: Vec<Source>,
+        options: &Options,
+        style: &Style,
+    ) -> Result<Vec<FinishedSticker>> {
         let mut images = Vec::new();
         let mut films = Vec::new();
         for Source { name, content } in sources {
@@ -112,121 +157,54 @@ impl Maker {
             "WhatsApp does not mix still and animated stickers in one pack; make two"
         );
         if films.is_empty() {
-            return self.make_still(images);
+            // all together in each model, which is faster
+            let (names, images): (Vec<_>, Vec<_>) = images.into_iter().unzip();
+            let cutouts = self.cut_images(images, options)?;
+            return names
+                .iter()
+                .zip(cutouts)
+                .map(|(name, cutout)| cutout.dress(style).with_context(|| failure(name)))
+                .collect();
         }
         films
             .into_iter()
-            .map(|(name, film)| self.make_animated(film).with_context(|| failure(&name)))
-            .collect()
-    }
-
-    fn make_still(&mut self, mut images: Vec<(String, RgbaImage)>) -> Result<Vec<FinishedSticker>> {
-        let had_background: Vec<bool> = images.iter().map(|(_, image)| !is_cutout(image)).collect();
-        let treatment = &self.options.treatment;
-        let improvable: Vec<bool> = images
-            .iter()
-            .map(|(_, image)| is_cutout(image) && treatment.improves(image))
-            .collect();
-        self.replace_marked(&mut images, &had_background, Self::cut_out)?;
-        self.replace_marked(&mut images, &improvable, Self::improve)?;
-
-        images
-            .iter()
-            .zip(had_background)
-            .map(|((name, image), had_background)| {
-                self.finish(image, had_background)
-                    .with_context(|| failure(name))
+            .map(|(name, film)| {
+                self.cut_film(film, options)
+                    .and_then(|cutout| cutout.dress(style))
+                    .with_context(|| failure(&name))
             })
             .collect()
     }
 
-    /// Passes the images marked in `marks` through `process`, all together,
-    /// which is faster.
-    fn replace_marked(
-        &mut self,
-        images: &mut [(String, RgbaImage)],
-        marks: &[bool],
-        process: fn(&mut Self, Vec<RgbaImage>, u32) -> Result<Vec<RgbaImage>>,
-    ) -> Result<()> {
-        let mut places = Vec::new();
-        let mut pictures = Vec::new();
-        for ((_, image), marked) in images.iter_mut().zip(marks) {
-            if *marked {
-                pictures.push(std::mem::take(image)); // leaves an empty image there
-                places.push(image);
-            }
-        }
-        if pictures.is_empty() {
-            return Ok(()); // no need to start the engine
-        }
-        let processed = process(self, pictures, STILL_SIZE)?;
-        for (place, image) in places.into_iter().zip(processed) {
-            *place = image;
-        }
-        Ok(())
+    fn cut_images(&mut self, mut images: Vec<RgbaImage>, options: &Options) -> Result<Vec<Cutout>> {
+        let treatment = &options.treatment;
+        let had_background: Vec<bool> = images.iter().map(|image| !is_cutout(image)).collect();
+        let improvable: Vec<bool> = images
+            .iter()
+            .map(|image| is_cutout(image) && treatment.improves(image))
+            .collect();
+        replace_marked(&mut images, &had_background, |images| {
+            cut_out(self.engine()?, images, treatment, STILL_SIZE)
+        })?;
+        replace_marked(&mut images, &improvable, |images| {
+            improve_cutouts(self.engine()?, &images, treatment, STILL_SIZE)
+        })?;
+
+        Ok(images
+            .into_par_iter()
+            .zip(had_background)
+            .map(|(image, had_background)| Cutout {
+                frames: vec![finish_image(image, had_background, options)],
+                movement: None,
+            })
+            .collect())
     }
 
-    fn cut_out(&mut self, images: Vec<RgbaImage>, max_size: u32) -> Result<Vec<RgbaImage>> {
-        let (engine, treatment) = self.engine()?;
-        cut_out(engine, images, treatment, max_size)
-    }
+    fn cut_film(&mut self, film: Film, options: &Options) -> Result<Cutout> {
+        let (start, end) = choose_part(&film, &options.timing);
+        let shots = resample(&cut(&film.durations(), start, end), options.timing.rate);
+        ensure!(shots.len() > 1, "the chosen part has a single frame");
 
-    fn improve(&mut self, cutouts: Vec<RgbaImage>, max_size: u32) -> Result<Vec<RgbaImage>> {
-        let (engine, treatment) = self.engine()?;
-        improve_cutouts(engine, &cutouts, treatment, max_size)
-    }
-
-    /// The engine, started on the first use, and what to do with it.
-    fn engine(&mut self) -> Result<(&mut Engine, &Treatment)> {
-        if self.engine.is_none() {
-            let engine = Engine::start(self.options.processor, Box::new(show_progress))?;
-            self.engine = Some(engine);
-        }
-        let engine = self.engine.as_mut().context("the engine did not start")?;
-        Ok((engine, &self.options.treatment))
-    }
-
-    /// The last fixes, the effects and the file.
-    fn finish(&self, image: &RgbaImage, had_background: bool) -> Result<FinishedSticker> {
-        let cutout = if had_background {
-            self.fix_our_cutout(image)
-        } else {
-            self.fix_given_cutout(image)
-        };
-        let sticker = cutout
-            .and_then(|cutout| make_sticker(&cutout, &self.options.style))
-            .context("there is nothing solid in it")?;
-        FinishedSticker::still(sticker)
-    }
-
-    fn fix_our_cutout(&self, image: &RgbaImage) -> Option<RgbaImage> {
-        if self.options.treatment.method.is_none() {
-            return Some(image.clone()); // the person wants the background
-        }
-        finish_cutout(image, self.old_outline())
-    }
-
-    fn fix_given_cutout(&self, image: &RgbaImage) -> Option<RgbaImage> {
-        let mut image = image.clone();
-        if self.options.treatment.clean_colors {
-            image = clean_fringes(&image);
-        }
-        if self.options.clean {
-            image = clean_cutout(&image, self.old_outline())?;
-        }
-        Some(image)
-    }
-
-    fn old_outline(&self) -> OldOutline {
-        if self.options.keep_outline {
-            OldOutline::Keep
-        } else {
-            OldOutline::Detect
-        }
-    }
-
-    fn make_animated(&mut self, film: Film) -> Result<FinishedSticker> {
-        let shots = self.choose_shots(&film)?;
         let mut images: Vec<RgbaImage> = film.frames.into_iter().map(|frame| frame.image).collect();
         // no frame appears in two shots, so each one can be taken from the list
         let frames: Vec<RgbaImage> = shots
@@ -234,98 +212,114 @@ impl Maker {
             .map(|shot| std::mem::take(&mut images[shot.frame]))
             .collect();
 
+        let treatment = &options.treatment;
         let had_background = !is_cutout(&frames[0]);
         let frames = if had_background {
-            self.cut_out(frames, FRAME_SIZE)?
-        } else if self.options.treatment.improves(&frames[0]) {
-            self.improve(frames, FRAME_SIZE)?
-        } else if self.options.treatment.clean_colors {
+            cut_out(self.engine()?, frames, treatment, FRAME_SIZE)?
+        } else if treatment.improves(&frames[0]) {
+            improve_cutouts(self.engine()?, &frames, treatment, FRAME_SIZE)?
+        } else if treatment.clean_colors {
             frames.par_iter().map(clean_fringes).collect()
         } else {
             frames
         };
         let frames = steady(&frames, !had_background);
-        let cutouts = self.finish_frames(frames, had_background);
-        let stickers = self.draw_frames(&cutouts)?;
-
-        let shots: Vec<Shot> = (0..)
-            .zip(&shots)
-            .map(|(frame, shot)| Shot { frame, ..*shot }) // now a position in `stickers`
-            .collect();
-        let fitted = encode_to_fit(&stickers, &shots, MAX_ANIMATION_BYTES)
-            .context("it does not fit in 500 KB; choose a shorter part with --start and --end")?;
-        report_fit(&fitted, &shots);
-        let image = stickers.into_iter().next().context("no frames")?;
-        Ok(FinishedSticker {
-            file: fitted.file,
-            image,
+        Ok(Cutout {
+            frames: finish_frames(frames, had_background, options),
+            movement: Some(Movement {
+                shots: (0..)
+                    .zip(&shots)
+                    .map(|(frame, shot)| Shot { frame, ..*shot })
+                    .collect(),
+                start,
+                end,
+            }),
         })
     }
 
-    /// The frames that will appear, already at the right pace.
-    fn choose_shots(&self, film: &Film) -> Result<Vec<Shot>> {
-        let timing = &self.options.timing;
-        let end = timing.end.unwrap_or(u32::MAX).min(film.length());
-        let mut shots = cut(&film.durations(), timing.start, end);
-        if timing.find_loop || end.saturating_sub(timing.start) > MAX_LENGTH {
-            let samples: Vec<_> = shots
-                .iter()
-                .map(|shot| &film.frames[shot.frame].sample)
-                .collect();
-            let durations: Vec<u32> = shots.iter().map(|shot| shot.duration).collect();
-            let (loop_start, loop_end) = find_loop(&samples, &durations, MAX_LENGTH);
-            let (start, end) = (timing.start + loop_start, timing.start + loop_end);
-            eprintln!(
-                "Using from {:.2} s to {:.2} s",
-                start as f64 / 1000.0,
-                end as f64 / 1000.0
-            );
-            shots = cut(&film.durations(), start, end);
+    /// The engine, started on the first use.
+    fn engine(&mut self) -> Result<&mut Engine> {
+        if self.engine.is_none() {
+            self.engine = Some(Engine::start(self.processor, self.report.clone())?);
         }
-        let shots = resample(&shots, timing.rate);
-        ensure!(shots.len() > 1, "the chosen part has a single frame");
-        Ok(shots)
+        self.engine.as_mut().context("the engine did not start")
     }
+}
 
-    /// Cleans the edges, with the same decisions for all frames.
-    fn finish_frames(&self, frames: Vec<RgbaImage>, had_background: bool) -> Vec<RgbaImage> {
-        let options = &self.options;
-        if had_background && options.treatment.method.is_none() {
-            return frames; // the person wants the background
+/// Passes the images marked in `marks` through `process`, all together, and
+/// puts the results in their places.
+fn replace_marked(
+    images: &mut [RgbaImage],
+    marks: &[bool],
+    process: impl FnOnce(Vec<RgbaImage>) -> Result<Vec<RgbaImage>>,
+) -> Result<()> {
+    let marked = images.iter_mut().zip(marks).filter(|(_, marked)| **marked);
+    let (places, pictures): (Vec<_>, Vec<_>) = marked
+        .map(|(image, _)| {
+            let picture = std::mem::take(image); // leaves an empty image there
+            (image, picture)
+        })
+        .unzip();
+    if pictures.is_empty() {
+        return Ok(()); // no need to start the engine
+    }
+    for (place, image) in places.into_iter().zip(process(pictures)?) {
+        *place = image;
+    }
+    Ok(())
+}
+
+/// The last fixes to an image. If nothing solid is left, it becomes empty.
+fn finish_image(image: RgbaImage, had_background: bool, options: &Options) -> RgbaImage {
+    let old_outline = if options.keep_outline {
+        OldOutline::Keep
+    } else {
+        OldOutline::Detect
+    };
+    let finished = if had_background {
+        if options.treatment.method.is_none() {
+            return image; // the person wants the background
         }
-        if !had_background && !options.clean {
-            return frames
-                .into_par_iter()
-                .map(|frame| remove_specks(&frame))
-                .collect();
-        }
-        let old_outline = if !options.keep_outline && most_have_outline(&frames) {
-            OldOutline::Remove
+        finish_cutout(&image, old_outline)
+    } else {
+        let image = if options.treatment.clean_colors {
+            clean_fringes(&image)
         } else {
-            OldOutline::Keep
+            image.clone()
         };
-        frames
-            .into_par_iter()
-            .map(|frame| {
-                // a frame where nobody appears is still part of the animation
-                let empty = || RgbaImage::new(frame.width(), frame.height());
-                finish_cutout(&frame, old_outline).unwrap_or_else(empty)
-            })
-            .collect()
-    }
+        if !options.clean {
+            return image;
+        }
+        clean_cutout(&image, old_outline)
+    };
+    finished.unwrap_or_else(|| empty_like(&image))
+}
 
-    /// Draws all frames with one framing, so that the character does not jump.
-    fn draw_frames(&self, cutouts: &[RgbaImage]) -> Result<Vec<RgbaImage>> {
-        let bounds = cutouts
-            .par_iter()
-            .filter_map(content_bounds)
-            .reduce_with(join_bounds)
-            .context("there is nothing solid in it")?;
-        Ok(cutouts
-            .par_iter()
-            .map(|cutout| draw(cutout, bounds, &self.options.style))
-            .collect())
+/// The same fixes for the frames of an animation, all with the same decisions.
+fn finish_frames(
+    frames: Vec<RgbaImage>,
+    had_background: bool,
+    options: &Options,
+) -> Vec<RgbaImage> {
+    if had_background && options.treatment.method.is_none() {
+        return frames; // the person wants the background
     }
+    if !had_background && !options.clean {
+        return frames.par_iter().map(remove_specks).collect();
+    }
+    let old_outline = if !options.keep_outline && most_have_outline(&frames) {
+        OldOutline::Remove
+    } else {
+        OldOutline::Keep
+    };
+    frames
+        .par_iter()
+        .map(|frame| finish_cutout(frame, old_outline).unwrap_or_else(|| empty_like(frame)))
+        .collect()
+}
+
+fn empty_like(image: &RgbaImage) -> RgbaImage {
+    RgbaImage::new(image.width(), image.height())
 }
 
 /// Decided once for the whole animation, or the old outline would flicker.
@@ -335,27 +329,89 @@ fn most_have_outline(frames: &[RgbaImage]) -> bool {
     outlined.count() * 2 >= samples.len()
 }
 
-fn report_fit(fitted: &Fitted, shots: &[Shot]) {
-    let seconds = shots.iter().map(|shot| shot.duration).sum::<u32>() as f64 / 1000.0;
-    eprintln!(
-        "{seconds:.1} s, {:.0} frames per second, quality {}, {} KB",
-        fitted.frames as f64 / seconds,
-        fitted.quality,
-        fitted.file.len() / 1000
-    );
-    if fitted.quality < LOW_QUALITY {
-        eprintln!("It was compressed a lot; a shorter part would look better.");
+/// When the sticker starts and ends in the film.
+fn choose_part(film: &Film, timing: &Timing) -> (u32, u32) {
+    let end = timing.end.unwrap_or(u32::MAX).min(film.length());
+    let start = timing.start.min(end);
+    if !timing.find_loop && end - start <= MAX_LENGTH {
+        return (start, end);
     }
+    let shots = cut(&film.durations(), start, end);
+    let samples: Vec<_> = shots
+        .iter()
+        .map(|shot| &film.frames[shot.frame].sample)
+        .collect();
+    let durations: Vec<u32> = shots.iter().map(|shot| shot.duration).collect();
+    let (loop_start, loop_end) = find_loop(&samples, &durations, MAX_LENGTH);
+    (start + loop_start, start + loop_end)
+}
+
+/// Draws all frames with one framing, so that the character does not jump.
+fn draw_all(frames: &[RgbaImage], style: &Style) -> Result<Vec<RgbaImage>> {
+    let bounds = frames
+        .par_iter()
+        .filter_map(content_bounds)
+        .reduce_with(join_bounds)
+        .context("there is nothing solid in it")?;
+    Ok(frames
+        .par_iter()
+        .map(|frame| draw(frame, bounds, style))
+        .collect())
 }
 
 fn failure(name: &str) -> String {
     format!("could not make a sticker of {name}")
 }
 
-/// Keeps a single line up to date while a slow task goes on.
-fn show_progress(task: &str, done: usize, total: usize) {
-    eprint!("\r{task}: {done}/{total}");
-    if done == total {
-        eprintln!();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STYLE: Style = Style {
+        line: 2,
+        outline: 14,
+        shadow: true,
+    };
+
+    fn square(left: u32) -> RgbaImage {
+        RgbaImage::from_fn(200, 200, |x, y| {
+            let inside = (left..left + 60).contains(&x) && (70..130).contains(&y);
+            image::Rgba([200, 60, 60, if inside { 255 } else { 0 }])
+        })
+    }
+
+    #[test]
+    fn transparent_image_makes_no_sticker() {
+        let cutout = Cutout {
+            frames: vec![RgbaImage::new(10, 10)],
+            movement: None,
+        };
+        assert!(cutout.dress(&STYLE).is_err());
+    }
+
+    #[test]
+    fn frames_share_the_same_framing() {
+        // the square goes from one side to the other
+        let stickers = draw_all(&[square(10), square(130)], &STYLE).unwrap();
+        let center = |x| {
+            [
+                stickers[0].get_pixel(x, 256)[3],
+                stickers[1].get_pixel(x, 256)[3],
+            ]
+        };
+
+        assert_eq!(center(100), [255, 0]);
+        assert_eq!(center(412), [0, 255]);
+    }
+
+    #[test]
+    fn replaces_only_what_is_marked() {
+        let mut images = [1, 2, 3].map(|side| RgbaImage::new(side, side));
+        let double = |images: Vec<RgbaImage>| {
+            let double = |image: &RgbaImage| RgbaImage::new(image.width() * 2, 1);
+            Ok(images.iter().map(double).collect())
+        };
+        replace_marked(&mut images, &[true, false, true], double).unwrap();
+        assert_eq!(images.map(|image| image.width()), [2, 2, 6]);
     }
 }

@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
 use ort::environment::Environment;
@@ -26,7 +27,7 @@ pub enum Processor {
 
 /// Tells the person how a slow task is going: its name, how many steps are
 /// done and how many there are.
-pub type Report = Box<dyn Fn(&str, usize, usize) + Send + Sync>;
+pub type Report = Arc<dyn Fn(&str, usize, usize) + Send + Sync>;
 
 pub struct Engine {
     environment: Environment, // ONNX Runtime allows only one per program

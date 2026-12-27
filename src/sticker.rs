@@ -5,8 +5,7 @@ use image::RgbaImage;
 use crate::outline::{line, outline, solid_shape};
 use crate::paint::{BLACK, WHITE, paint_behind};
 use crate::prepare::{
-    Bounds, DRAWING_SCALE, center_on_canvas, content_bounds, crop, premultiply, shrink_to_sticker,
-    unpremultiply,
+    Bounds, DRAWING_SCALE, center_on_canvas, crop, premultiply, shrink_to_sticker, unpremultiply,
 };
 use crate::shadow::add_soft_shadow;
 
@@ -17,11 +16,6 @@ pub struct Style {
     pub line: u32,
     pub outline: u32,
     pub shadow: bool,
-}
-
-/// Draws the sticker, or returns `None` if the cutout is fully transparent.
-pub fn make_sticker(cutout: &RgbaImage, style: &Style) -> Option<RgbaImage> {
-    Some(draw(cutout, content_bounds(cutout)?, style))
 }
 
 /// Draws the sticker with a given framing. The frames of an animation must all
@@ -66,7 +60,7 @@ mod tests {
             outline: 0,
             shadow: false,
         };
-        let sticker = make_sticker(&red_square(), &style).unwrap();
+        let sticker = draw(&red_square(), (0, 0, 49, 49), &style);
 
         assert_eq!(sticker.dimensions(), (512, 512));
         assert_eq!(sticker.get_pixel(16, 256).0, [255, 0, 0, 255]);
@@ -80,7 +74,7 @@ mod tests {
             outline: 14,
             shadow: true,
         };
-        let sticker = make_sticker(&red_square(), &style).unwrap();
+        let sticker = draw(&red_square(), (0, 0, 49, 49), &style);
 
         // from the image outwards, in the middle of the left side
         assert_eq!(sticker.get_pixel(32, 256).0, [255, 0, 0, 255]);
@@ -90,15 +84,5 @@ mod tests {
         let [r, g, b, a] = sticker.get_pixel(256, 500).0;
         assert_eq!([r, g, b], [0, 0, 0]);
         assert!(a > 0 && a < 255);
-    }
-
-    #[test]
-    fn transparent_image_makes_no_sticker() {
-        let style = Style {
-            line: 2,
-            outline: 14,
-            shadow: true,
-        };
-        assert!(make_sticker(&RgbaImage::new(10, 10), &style).is_none());
     }
 }

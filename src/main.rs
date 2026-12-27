@@ -25,6 +25,7 @@ mod white_outline;
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
@@ -32,9 +33,12 @@ use clap::Parser;
 use background::Method;
 use engine::Processor;
 use maker::{Maker, Options, Source, Timing};
-use pack::{PackInfo, write_pack};
+use pack::{AnimationInfo, FinishedSticker, PackInfo, write_pack};
 use picture::Treatment;
 use sticker::Style;
+
+/// Below this quality, a person may prefer a shorter animation.
+const LOW_QUALITY: usize = 40;
 
 /// Turns images into stickers.
 ///
@@ -127,7 +131,7 @@ fn save_sticker(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
         extension(output) == "webp" || !source.is_animated(),
         "an animated sticker must be saved as .webp"
     );
-    let sticker = Maker::new(options(args)).make(vec![source])?.remove(0);
+    let sticker = make(args, vec![source])?.remove(0);
     let result = if extension(output) == "webp" {
         fs::write(output, sticker.file).map_err(anyhow::Error::from)
     } else {
@@ -146,21 +150,37 @@ fn save_pack(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
         .iter()
         .map(|input| Source::open(input))
         .collect::<Result<_>>()?;
-    let stickers = Maker::new(options(args)).make(sources)?;
+    let stickers = make(args, sources)?;
     File::create(output)
         .map_err(Into::into)
         .and_then(|file| write_pack(file, &info, &stickers))
         .with_context(|| format!("could not save {}", output.display()))
 }
 
+fn make(args: &Args, sources: Vec<Source>) -> Result<Vec<FinishedSticker>> {
+    let processor = if args.cpu {
+        Processor::Cpu
+    } else {
+        Processor::GraphicsCard
+    };
+    let style = Style {
+        line: args.line,
+        outline: args.outline,
+        shadow: !args.no_shadow,
+    };
+    let mut maker = Maker::new(processor, Arc::new(show_progress));
+    let stickers = maker.make(sources, &options(args), &style)?;
+    for (sticker, input) in stickers.iter().zip(&args.files) {
+        if let Some(animation) = &sticker.animation {
+            describe(input, sticker, animation);
+        }
+    }
+    Ok(stickers)
+}
+
 fn options(args: &Args) -> Options {
     let milliseconds = |seconds: f64| (seconds * 1000.0).round() as u32;
     Options {
-        style: Style {
-            line: args.line,
-            outline: args.outline,
-            shadow: !args.no_shadow,
-        },
         treatment: Treatment {
             method: (!args.keep_background).then_some(args.method),
             reduce_noise: args.denoise,
@@ -169,17 +189,35 @@ fn options(args: &Args) -> Options {
         },
         keep_outline: args.keep_outline,
         clean: args.clean,
-        processor: if args.cpu {
-            Processor::Cpu
-        } else {
-            Processor::GraphicsCard
-        },
         timing: Timing {
             start: milliseconds(args.start),
             end: args.end.map(milliseconds),
             find_loop: args.find_loop,
             rate: args.fps.into(),
         },
+    }
+}
+
+/// Keeps a single line up to date while a slow task goes on.
+fn show_progress(task: &str, done: usize, total: usize) {
+    eprint!("\r{task}: {done}/{total}");
+    if done == total {
+        eprintln!();
+    }
+}
+
+fn describe(input: &Path, sticker: &FinishedSticker, animation: &AnimationInfo) {
+    println!(
+        "{}: from {:.2} s to {:.2} s, {:.0} frames per second, quality {}, {} KB",
+        input.file_name().unwrap_or_default().display(),
+        animation.start as f64 / 1000.0,
+        animation.end as f64 / 1000.0,
+        animation.rate,
+        animation.quality,
+        sticker.file.len() / 1000
+    );
+    if animation.quality < LOW_QUALITY {
+        println!("  It was compressed a lot; a shorter part would look better.");
     }
 }
 

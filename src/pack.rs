@@ -52,12 +52,29 @@ pub struct FinishedSticker {
     pub file: Vec<u8>,
     /// The image before being compressed; in animations, the first frame.
     pub image: RgbaImage,
+    /// `None` in still stickers.
+    pub animation: Option<AnimationInfo>,
+}
+
+/// How an animation turned out.
+pub struct AnimationInfo {
+    /// The part of the original that was used, in milliseconds.
+    pub start: u32,
+    pub end: u32,
+    /// Frames per second.
+    pub rate: f64,
+    /// From 0 to 100.
+    pub quality: usize,
 }
 
 impl FinishedSticker {
     pub fn still(image: RgbaImage) -> Result<Self> {
         let file = encode_within(&image, MAX_STICKER_BYTES).context("it does not fit in 100 KB")?;
-        Ok(Self { file, image })
+        Ok(Self {
+            file,
+            image,
+            animation: None,
+        })
     }
 }
 

@@ -20,6 +20,7 @@ pub const STILL_SIZE: u32 = 1536;
 pub const FRAME_SIZE: u32 = 1024;
 
 /// What to do with an image before making a sticker out of it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Treatment {
     /// `None` keeps the background.
     pub method: Option<Method>,
