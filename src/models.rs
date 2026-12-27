@@ -24,6 +24,23 @@ pub const BEN3: Model = Model {
     sha256: "798ff57f5cd8eef08eb8475f663369644ace44af14e2f3f261146e2322379af2",
 };
 
+/// The same task, with more attention to fine details. By Peng Zheng et al.
+///
+/// The original has operations that Vulkan lacks. This version does the same
+/// calculations in a way that runs entirely on the graphics card.
+pub const BIREFNET: Model = Model {
+    file_name: "birefnet-general-vulkan.onnx",
+    url: "https://github.com/Arkhrer/StickArk/releases/download/models-1/birefnet-general-vulkan.onnx",
+    sha256: "24f8fd618c64452420e0ef73df605da9047e5e3ba69b8df97adbb7dae4cba8bc",
+};
+
+/// The same task, trained only with anime. By SkyTNT.
+pub const ISNET: Model = Model {
+    file_name: "isnet-anime.onnx",
+    url: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx",
+    sha256: "f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99",
+};
+
 impl Model {
     /// Where the model is on disk, after downloading it if needed.
     pub fn path(&self) -> Result<PathBuf> {

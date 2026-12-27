@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use background::{is_cutout, remove_background};
+use background::{Method, is_cutout, remove_background};
 use cleanup::clean_cutout;
 use edge_colors::recover_edge_colors;
 use engine::{Engine, Processor};
@@ -46,6 +46,9 @@ struct Args {
     /// Leave the background of the image alone
     #[arg(long)]
     keep_background: bool,
+    /// How to find the subject when removing the background
+    #[arg(long, value_enum, default_value_t = Method::Vote)]
+    method: Method,
     /// Remove the background without using the graphics card
     #[arg(long)]
     cpu: bool,
@@ -83,7 +86,7 @@ fn main() -> Result<()> {
             Processor::GraphicsCard
         };
         image = Engine::start(processor)
-            .and_then(|mut engine| remove_background(&mut engine, &image))
+            .and_then(|mut engine| remove_background(&mut engine, &image, args.method))
             .context("could not remove the background")?;
     }
     if has_background || args.clean {
