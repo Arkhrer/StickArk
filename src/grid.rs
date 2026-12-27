@@ -86,6 +86,14 @@ impl Grid<f32> {
 }
 
 impl Mask {
+    pub fn count(&self) -> usize {
+        self.values().filter(|&inside| inside).count()
+    }
+
+    pub fn any(&self) -> bool {
+        self.values().any(|inside| inside)
+    }
+
     /// 1 inside the mask and 0 outside, ready to be blurred.
     pub fn to_opacity(&self) -> Grid<f32> {
         self.map(|inside| if inside { 1.0 } else { 0.0 })

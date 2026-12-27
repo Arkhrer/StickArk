@@ -1,8 +1,10 @@
+mod cleanup;
 mod distance;
 mod grid;
 mod outline;
 mod paint;
 mod prepare;
+mod regions;
 mod shadow;
 mod sticker;
 
@@ -11,6 +13,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
+use cleanup::clean_cutout;
 use sticker::{Style, make_sticker};
 
 /// Turns a cutout image into a sticker.
@@ -30,6 +33,9 @@ struct Args {
     /// Leave out the soft shadow
     #[arg(long)]
     no_shadow: bool,
+    /// Fix the specks, holes and rough edges left by background removal
+    #[arg(long)]
+    clean: bool,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -40,7 +46,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         shadow: !args.no_shadow,
     };
 
-    let cutout = image::open(&args.input)?.into_rgba8();
+    let mut cutout = image::open(&args.input)?.into_rgba8();
+    if args.clean {
+        cutout = clean_cutout(&cutout).ok_or("there is nothing solid in the image")?;
+    }
     let sticker = make_sticker(&cutout, &style).ok_or("the image is completely transparent")?;
     sticker.save(&args.output)?;
 
