@@ -3,7 +3,7 @@
 use anyhow::Result;
 use image::{Rgb, RgbImage};
 
-use crate::engine::Engine;
+use crate::engine::{Engine, LoadedModel};
 use crate::models::{self, Model};
 
 /// Images are processed in tiles, since a whole one may not fit in the memory
@@ -14,19 +14,40 @@ const TILE_STEP: u32 = 64;
 const OVERLAP: u32 = 32;
 
 /// Removes grain and JPEG artifacts.
-pub fn reduce_noise(engine: &mut Engine, image: &RgbImage) -> Result<RgbImage> {
-    restore(engine, &models::SCUNET, 1, image)
+pub fn reduce_noise(engine: &mut Engine, images: &[RgbImage]) -> Result<Vec<RgbImage>> {
+    restore_all(engine, "Reducing noise", &models::SCUNET, 1, images)
 }
 
-/// Makes the image four times larger, keeping the lines sharp.
-pub fn enlarge(engine: &mut Engine, image: &RgbImage) -> Result<RgbImage> {
-    restore(engine, &models::REAL_ESRGAN, 4, image)
+/// Makes images four times larger, keeping the lines sharp.
+pub fn enlarge(engine: &mut Engine, images: &[RgbImage]) -> Result<Vec<RgbImage>> {
+    restore_all(engine, "Enlarging", &models::REAL_ESRGAN, 4, images)
 }
 
-/// Runs a model that returns an image `scale` times larger than its input.
-fn restore(engine: &mut Engine, model: &Model, scale: u32, image: &RgbImage) -> Result<RgbImage> {
+/// Passes every image through a model that makes them `scale` times larger.
+fn restore_all(
+    engine: &mut Engine,
+    task: &str,
+    model: &Model,
+    scale: u32,
+    images: &[RgbImage],
+) -> Result<Vec<RgbImage>> {
+    let mut restored = Vec::with_capacity(images.len());
+    // the model is loaded for one tile size; neighbors that share it go together
+    for group in images.chunk_by(|a, b| tile_sizes(a) == tile_sizes(b)) {
+        let (width, height) = tile_sizes(&group[0]);
+        let mut model = engine.load(model, [1, 3, height as usize, width as usize])?;
+        for image in group {
+            model.report(task, restored.len(), images.len());
+            restored.push(restore(&mut model, scale, image)?);
+        }
+        model.report(task, restored.len(), images.len());
+    }
+    Ok(restored)
+}
+
+fn restore(model: &mut LoadedModel, scale: u32, image: &RgbImage) -> Result<RgbImage> {
     let (width, height) = image.dimensions();
-    let (tile_width, tile_height) = (tile_size(width), tile_size(height));
+    let (tile_width, tile_height) = tile_sizes(image);
     let (inner_width, inner_height) = (tile_width - 2 * OVERLAP, tile_height - 2 * OVERLAP);
 
     let corners: Vec<(u32, u32)> = (0..height)
@@ -37,12 +58,10 @@ fn restore(engine: &mut Engine, model: &Model, scale: u32, image: &RgbImage) -> 
                 .map(move |left| (left, top))
         })
         .collect();
-    let tiles: Vec<Vec<f32>> = corners
-        .iter()
-        .map(|&corner| cut_tile(image, corner, (tile_width, tile_height)))
-        .collect();
-    let shape = [1, 3, tile_height as usize, tile_width as usize];
-    let restored = engine.run(model, shape, &tiles)?;
+    let tiles = corners
+        .into_iter()
+        .map(|corner| model.run(&cut_tile(image, corner, (tile_width, tile_height))))
+        .collect::<Result<Vec<_>>>()?;
 
     // each pixel comes from the only tile that has it in its inner part
     let columns = width.div_ceil(inner_width);
@@ -51,13 +70,17 @@ fn restore(engine: &mut Engine, model: &Model, scale: u32, image: &RgbImage) -> 
     Ok(RgbImage::from_fn(width * scale, height * scale, |x, y| {
         let (column, x) = split(x, inner_width * scale);
         let (row, y) = split(y, inner_height * scale);
-        let tile = &restored[(row * columns + column) as usize];
+        let tile = &tiles[(row * columns + column) as usize];
         let position = (y + OVERLAP * scale) * row_length + x + OVERLAP * scale;
         Rgb([0, 1, 2].map(|channel| {
             let value = tile[(channel * channel_length + position) as usize];
             (value * 255.0).round() as u8
         }))
     }))
+}
+
+fn tile_sizes(image: &RgbImage) -> (u32, u32) {
+    (tile_size(image.width()), tile_size(image.height()))
 }
 
 /// The side of the tiles for an image side: just enough, up to the maximum.

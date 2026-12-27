@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, RgbImage, RgbaImage};
 
-use crate::background::{Method, find_subject};
+use crate::background::{Method, find_subjects};
 use crate::cleanup::clean_cutout;
 use crate::edge_colors::recover_edge_colors;
 use crate::engine::Engine;
@@ -22,7 +22,6 @@ pub struct Treatment {
     pub reduce_noise: bool,
     pub enlarge: bool,
     pub clean_colors: bool,
-    pub keep_outline: bool,
 }
 
 /// Whether the image already comes without a background.
@@ -31,40 +30,75 @@ pub fn is_cutout(image: &RgbaImage) -> bool {
     transparent * 50 > image.pixels().len() // more than 2%
 }
 
-/// Improves the image and removes its background.
-pub fn treat(engine: &mut Engine, image: RgbaImage, treatment: &Treatment) -> Result<RgbaImage> {
-    let mut image = DynamicImage::from(image).into_rgb8();
+/// Improves the images and makes their background transparent.
+///
+/// Working on many at once is much faster than one by one, because each model
+/// is loaded only once. The edges come out rough; see `finish_cutout`.
+pub fn cut_out(
+    engine: &mut Engine,
+    images: Vec<RgbaImage>,
+    treatment: &Treatment,
+) -> Result<Vec<RgbaImage>> {
+    let mut images: Vec<RgbImage> = images
+        .into_iter()
+        .map(|image| DynamicImage::from(image).into_rgb8())
+        .collect();
     if treatment.clean_colors {
-        image = without_fringes(image);
+        images = images.into_iter().map(without_fringes).collect();
     }
     if treatment.reduce_noise {
-        image = reduce_noise(engine, &image).context("could not reduce the noise")?;
+        images = reduce_noise(engine, &images).context("could not reduce the noise")?;
     }
-    let too_small = image.width().max(image.height()) < MIN_SIZE;
-    if treatment.enlarge && too_small {
-        image = enlarge(engine, &image).context("could not enlarge the image")?;
+    if treatment.enlarge {
+        images = enlarge_small(engine, images).context("could not enlarge the image")?;
     }
-    image = to_working_size(image);
+    images = images.into_iter().map(to_working_size).collect();
     if treatment.clean_colors && (treatment.enlarge || treatment.reduce_noise) {
-        image = without_fringes(image); // the models sharpen what was left
+        // the models sharpen what was left
+        images = images.into_iter().map(without_fringes).collect();
     }
 
     let Some(method) = treatment.method else {
-        return Ok(DynamicImage::from(image).into_rgba8());
+        return Ok(images.into_iter().map(to_rgba).collect());
     };
-    let mask = find_subject(engine, &image, method).context("could not find the subject")?;
-    let mut cutout = DynamicImage::from(image).into_rgba8();
-    for (pixel, mask) in cutout.pixels_mut().zip(mask.pixels()) {
-        pixel[3] = mask[0];
+    let masks = find_subjects(engine, &images, method).context("could not find the subject")?;
+    let cutouts = images.into_iter().zip(masks).map(|(image, mask)| {
+        let mut cutout = to_rgba(image);
+        for (pixel, mask) in cutout.pixels_mut().zip(mask.pixels()) {
+            pixel[3] = mask[0];
+        }
+        cutout
+    });
+    Ok(cutouts.collect())
+}
+
+/// Fixes the edges of what `cut_out` returns, or `None` if nothing was left.
+pub fn finish_cutout(cutout: &RgbaImage, keep_outline: bool) -> Option<RgbaImage> {
+    clean_cutout(cutout, !keep_outline).map(|cutout| recover_edge_colors(&cutout))
+}
+
+fn enlarge_small(engine: &mut Engine, mut images: Vec<RgbImage>) -> Result<Vec<RgbImage>> {
+    let is_small = |image: &RgbImage| image.width().max(image.height()) < MIN_SIZE;
+    let small: Vec<RgbImage> = images
+        .iter()
+        .filter(|image| is_small(image))
+        .cloned()
+        .collect();
+    let mut enlarged = enlarge(engine, &small)?.into_iter();
+    for image in &mut images {
+        if is_small(image) {
+            *image = enlarged.next().context("an image is missing")?;
+        }
     }
-    let cutout = clean_cutout(&cutout, !treatment.keep_outline)
-        .context("there is nothing solid in the image")?;
-    Ok(recover_edge_colors(&cutout))
+    Ok(images)
+}
+
+fn to_rgba(image: RgbImage) -> RgbaImage {
+    DynamicImage::from(image).into_rgba8()
 }
 
 fn without_fringes(image: RgbImage) -> RgbImage {
-    let image = DynamicImage::from(image).into_rgba8();
-    DynamicImage::from(clean_fringes(&image)).into_rgb8()
+    DynamicImage::from(clean_fringes(&to_rgba(image))).into_rgb8()
 }
 
 fn to_working_size(image: RgbImage) -> RgbImage {

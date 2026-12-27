@@ -21,7 +21,7 @@ mod white_outline;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use clap::Parser;
 use image::RgbaImage;
 
@@ -30,7 +30,7 @@ use cleanup::clean_cutout;
 use engine::{Engine, Processor};
 use fringes::clean_fringes;
 use pack::{PackInfo, encode_sticker, write_pack};
-use picture::{Treatment, is_cutout, treat};
+use picture::{Treatment, cut_out, finish_cutout, is_cutout};
 use sticker::{Style, make_sticker};
 
 /// Turns images into stickers.
@@ -99,10 +99,10 @@ fn main() -> Result<()> {
 }
 
 fn save_sticker(args: &Args) -> Result<()> {
-    let [input] = args.inputs.as_slice() else {
+    let [_] = args.inputs.as_slice() else {
         bail!("several images only fit in a pack; use an output that ends in .wastickers");
     };
-    let sticker = create_sticker(input, args, &mut None)?;
+    let sticker = create_stickers(args)?.remove(0);
     let result = if extension(&args.output) == "webp" {
         encode_sticker(&sticker).and_then(|file| Ok(fs::write(&args.output, file)?))
     } else {
@@ -120,66 +120,107 @@ fn save_pack(args: &Args) -> Result<()> {
     let title = args.title.as_deref().unwrap_or(&file_name);
     let author = args.author.as_deref().context("a pack needs --author")?;
     let info = PackInfo::new(title, author, args.inputs.len())?;
-    for input in &args.inputs {
-        ensure!(input.is_file(), "could not find {}", input.display());
-    }
 
-    let mut engine = None;
-    let mut stickers = Vec::new();
-    for (number, input) in (1..).zip(&args.inputs) {
-        println!("{number}/{}: {}", args.inputs.len(), input.display());
-        let sticker = create_sticker(input, args, &mut engine)
-            .with_context(|| format!("could not make a sticker from {}", input.display()))?;
-        stickers.push(sticker);
-    }
+    let stickers = create_stickers(args)?;
     File::create(&args.output)
         .map_err(Into::into)
         .and_then(|file| write_pack(file, &info, &stickers))
         .with_context(|| format!("could not save {}", args.output.display()))
 }
 
-/// Does everything from the image file to the finished sticker. `engine` is
-/// started only if an image needs it, and then kept for the next ones.
-fn create_sticker(input: &Path, args: &Args, engine: &mut Option<Engine>) -> Result<RgbaImage> {
-    let mut image = image::open(input)
-        .with_context(|| format!("could not open {}", input.display()))?
-        .into_rgba8();
-    if is_cutout(&image) {
-        if args.clean_colors {
-            image = clean_fringes(&image);
-        }
-        if args.clean {
-            image = clean_cutout(&image, !args.keep_outline)
-                .context("there is nothing solid in the image")?;
-        }
-    } else {
-        let treatment = Treatment {
-            method: (!args.keep_background).then_some(args.method),
-            reduce_noise: args.denoise,
-            enlarge: !args.no_enlarge,
-            clean_colors: args.clean_colors,
-            keep_outline: args.keep_outline,
-        };
-        let engine = match engine {
-            Some(engine) => engine,
-            None => {
-                let processor = if args.cpu {
-                    Processor::Cpu
-                } else {
-                    Processor::GraphicsCard
-                };
-                engine.insert(Engine::start(processor)?)
-            }
-        };
-        image = treat(engine, image, &treatment)?;
+/// Makes one sticker from each input, in the same order.
+fn create_stickers(args: &Args) -> Result<Vec<RgbaImage>> {
+    let mut images = Vec::new();
+    for input in &args.inputs {
+        let image =
+            image::open(input).with_context(|| format!("could not open {}", input.display()))?;
+        images.push(image.into_rgba8());
     }
+
+    let has_background: Vec<bool> = images.iter().map(|image| !is_cutout(image)).collect();
+    remove_backgrounds(args, &mut images, &has_background)?;
 
     let style = Style {
         line: args.line,
         outline: args.outline,
         shadow: !args.no_shadow,
     };
-    make_sticker(&image, &style).context("the image is completely transparent")
+    images
+        .iter()
+        .zip(&args.inputs)
+        .zip(has_background)
+        .map(|((image, input), had_background)| {
+            let cutout = finish(args, image, had_background)
+                .with_context(|| format!("there is nothing solid in {}", input.display()))?;
+            make_sticker(&cutout, &style)
+                .with_context(|| format!("{} is completely transparent", input.display()))
+        })
+        .collect()
+}
+
+/// Cuts out all the images marked in `has_background`, in place.
+fn remove_backgrounds(
+    args: &Args,
+    images: &mut [RgbaImage],
+    has_background: &[bool],
+) -> Result<()> {
+    let marked = images
+        .iter_mut()
+        .zip(has_background)
+        .filter(|(_, marked)| **marked);
+    let (places, pictures): (Vec<_>, Vec<_>) = marked
+        .map(|(image, _)| {
+            let picture = std::mem::take(image); // leaves an empty image there
+            (image, picture)
+        })
+        .unzip();
+    if pictures.is_empty() {
+        return Ok(()); // no need to start the engine
+    }
+
+    let processor = if args.cpu {
+        Processor::Cpu
+    } else {
+        Processor::GraphicsCard
+    };
+    let treatment = Treatment {
+        method: (!args.keep_background).then_some(args.method),
+        reduce_noise: args.denoise,
+        enlarge: !args.no_enlarge,
+        clean_colors: args.clean_colors,
+    };
+    let mut engine = Engine::start(processor, Box::new(show_progress))?;
+    let cutouts = cut_out(&mut engine, pictures, &treatment)?;
+    for (place, cutout) in places.into_iter().zip(cutouts) {
+        *place = cutout;
+    }
+    Ok(())
+}
+
+/// The last fixes before drawing the effects.
+fn finish(args: &Args, image: &RgbaImage, had_background: bool) -> Option<RgbaImage> {
+    if had_background {
+        if args.keep_background {
+            return Some(image.clone());
+        }
+        return finish_cutout(image, args.keep_outline);
+    }
+    let mut image = image.clone();
+    if args.clean_colors {
+        image = clean_fringes(&image);
+    }
+    if args.clean {
+        image = clean_cutout(&image, !args.keep_outline)?;
+    }
+    Some(image)
+}
+
+/// Keeps a single line up to date while a slow task goes on.
+fn show_progress(task: &str, done: usize, total: usize) {
+    eprint!("\r{task}: {done}/{total}");
+    if done == total {
+        eprintln!();
+    }
 }
 
 /// The end of the file name, in lower case and without the dot.

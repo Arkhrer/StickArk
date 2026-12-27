@@ -69,29 +69,45 @@ impl Method {
     }
 }
 
-/// A mask of the same size as the image: white on the subject.
-pub fn find_subject(engine: &mut Engine, image: &RgbImage, method: Method) -> Result<GrayImage> {
-    let masks = method
+/// For each image, a mask of the same size: white on the subject.
+pub fn find_subjects(
+    engine: &mut Engine,
+    images: &[RgbImage],
+    method: Method,
+) -> Result<Vec<GrayImage>> {
+    // one model goes through all the images before the next one is loaded
+    let answers = method
         .networks()
         .iter()
-        .map(|network| ask(engine, image, network))
+        .map(|network| ask(engine, images, network))
         .collect::<Result<Vec<_>>>()?;
-    Ok(majority(&masks))
+
+    Ok((0..images.len())
+        .map(|index| {
+            let masks: Vec<&GrayImage> = answers.iter().map(|masks| &masks[index]).collect();
+            majority(&masks)
+        })
+        .collect())
 }
 
-/// The mask of a single model.
-fn ask(engine: &mut Engine, image: &RgbImage, network: &Network) -> Result<GrayImage> {
+/// The masks of a single model.
+fn ask(engine: &mut Engine, images: &[RgbImage], network: &Network) -> Result<Vec<GrayImage>> {
     let side = MODEL_SIZE as usize;
-    let input = to_model_input(image, network.spread);
-    let outputs = engine.run(network.model, [1, 3, side, side], &[input])?;
-    let mut output = outputs.into_iter().next().unwrap_or_default();
-    (network.to_opacity)(&mut output);
+    let mut model = engine.load(network.model, [1, 3, side, side])?;
+    let mut masks = Vec::with_capacity(images.len());
+    for image in images {
+        model.report("Finding the subject", masks.len(), images.len());
+        let mut output = model.run(&to_model_input(image, network.spread))?;
+        (network.to_opacity)(&mut output);
 
-    let mask = GrayImage::from_fn(MODEL_SIZE, MODEL_SIZE, |x, y| {
-        Luma([(output[y as usize * side + x as usize] * 255.0) as u8])
-    });
-    let (width, height) = image.dimensions();
-    Ok(imageops::resize(&mask, width, height, FilterType::Lanczos3))
+        let mask = GrayImage::from_fn(MODEL_SIZE, MODEL_SIZE, |x, y| {
+            Luma([(output[y as usize * side + x as usize] * 255.0) as u8])
+        });
+        let (width, height) = image.dimensions();
+        masks.push(imageops::resize(&mask, width, height, FilterType::Lanczos3));
+    }
+    model.report("Finding the subject", masks.len(), images.len());
+    Ok(masks)
 }
 
 /// Makes the smallest value 0 and the largest 1.
@@ -106,7 +122,7 @@ fn stretch(values: &mut [f32]) {
 
 /// The middle value of each pixel. With three masks, it is what at least two
 /// of them agree on, and unlike a vote it keeps the edges soft.
-fn majority(masks: &[GrayImage]) -> GrayImage {
+fn majority(masks: &[&GrayImage]) -> GrayImage {
     let (width, height) = masks[0].dimensions();
     GrayImage::from_fn(width, height, |x, y| {
         let mut values: Vec<u8> = masks.iter().map(|mask| mask.get_pixel(x, y)[0]).collect();
@@ -149,9 +165,9 @@ mod tests {
     fn majority_overrules_a_single_mistake() {
         let mask = |values: [u8; 4]| GrayImage::from_vec(4, 1, values.to_vec()).unwrap();
         let result = majority(&[
-            mask([255, 0, 255, 100]),
-            mask([255, 0, 0, 140]),
-            mask([0, 255, 255, 120]),
+            &mask([255, 0, 255, 100]),
+            &mask([255, 0, 0, 140]),
+            &mask([0, 255, 255, 120]),
         ]);
 
         assert_eq!(result, mask([255, 0, 255, 120]));

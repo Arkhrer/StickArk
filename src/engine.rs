@@ -1,7 +1,7 @@
 //! Runs AI models, on the graphics card when possible.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use ort::environment::Environment;
@@ -24,13 +24,18 @@ pub enum Processor {
     Cpu,
 }
 
+/// Tells the person how a slow task is going: its name, how many steps are
+/// done and how many there are.
+pub type Report = Box<dyn Fn(&str, usize, usize)>;
+
 pub struct Engine {
     environment: Environment, // ONNX Runtime allows only one per program
     processor: Processor,
+    report: Report,
 }
 
 impl Engine {
-    pub fn start(preferred: Processor) -> Result<Self> {
+    pub fn start(preferred: Processor, report: Report) -> Result<Self> {
         let environment = ort::init().with_telemetry(false).build()?;
         environment.set_log_level(LogLevel::Fatal); // errors are reported here
 
@@ -42,60 +47,85 @@ impl Engine {
         Ok(Self {
             environment,
             processor,
+            report,
         })
     }
 
-    /// Runs a model once for each input and returns the first output of each.
-    /// `shape` is the size of every input: images, channels, height, width.
+    /// Loads a model to be used any number of times with inputs of one size:
+    /// images, channels, height, width.
     ///
-    /// If the graphics card fails, the CPU takes over from then on.
-    pub fn run(
-        &mut self,
-        model: &Model,
-        shape: [usize; 4],
-        inputs: &[Vec<f32>],
-    ) -> Result<Vec<Vec<f32>>> {
+    /// While the model is in use nobody else can use the engine, so there is
+    /// never more than one model in the memory of the graphics card.
+    pub fn load(&mut self, model: &Model, shape: [usize; 4]) -> Result<LoadedModel<'_>> {
         let path = model.path()?;
-        let result = run_on(self.processor, &self.environment, &path, shape, inputs);
-        match result {
+        let session = match self.open(&path, shape) {
             Err(error) if self.processor == Processor::GraphicsCard => {
-                eprintln!("The graphics card could not run the model: {error}");
-                eprintln!("Using the CPU instead, which is slower.");
-                self.processor = Processor::Cpu;
-                self.run(model, shape, inputs)
+                self.leave_graphics_card(&error);
+                self.open(&path, shape)?
+            }
+            result => result?,
+        };
+        Ok(LoadedModel {
+            engine: self,
+            session,
+            path,
+            shape,
+        })
+    }
+
+    fn open(&self, model: &Path, shape: [usize; 4]) -> ort::Result<Session> {
+        // models that accept any size are faster when told which one to expect
+        let [_, _, height, width] = shape.map(|side| side as i64);
+        let mut builder = Session::builder(&self.environment)?
+            .with_dimension_override(HEIGHT, height)?
+            .with_dimension_override(WIDTH, width)?;
+        if self.processor == Processor::GraphicsCard {
+            let card = WebGPU::default().build().error_on_failure();
+            builder = builder.with_execution_providers([card])?;
+        }
+        builder.commit_from_file(model)
+    }
+
+    fn leave_graphics_card(&mut self, error: &ort::Error) {
+        eprintln!("The graphics card could not run the model: {error}");
+        eprintln!("Using the CPU from now on, which is slower.");
+        self.processor = Processor::Cpu;
+    }
+}
+
+/// A model ready to run. Its memory is freed when this goes away.
+pub struct LoadedModel<'e> {
+    engine: &'e mut Engine,
+    session: Session,
+    path: PathBuf,
+    shape: [usize; 4],
+}
+
+impl LoadedModel<'_> {
+    /// Runs the model and returns its first output.
+    ///
+    /// If the graphics card fails, the CPU takes over.
+    pub fn run(&mut self, input: &[f32]) -> Result<Vec<f32>> {
+        match infer(&mut self.session, self.shape, input) {
+            Err(error) if self.engine.processor == Processor::GraphicsCard => {
+                self.engine.leave_graphics_card(&error);
+                self.session = self.engine.open(&self.path, self.shape)?;
+                Ok(infer(&mut self.session, self.shape, input)?)
             }
             result => Ok(result?),
         }
     }
+
+    pub fn report(&self, task: &str, done: usize, total: usize) {
+        (self.engine.report)(task, done, total);
+    }
 }
 
-fn run_on(
-    processor: Processor,
-    environment: &Environment,
-    model: &Path,
-    shape: [usize; 4],
-    inputs: &[Vec<f32>],
-) -> ort::Result<Vec<Vec<f32>>> {
-    // models that accept any size are faster when told which one to expect
-    let [_, _, height, width] = shape.map(|side| side as i64);
-    let mut builder = Session::builder(environment)?
-        .with_dimension_override(HEIGHT, height)?
-        .with_dimension_override(WIDTH, width)?;
-    if processor == Processor::GraphicsCard {
-        let card = WebGPU::default().build().error_on_failure();
-        builder = builder.with_execution_providers([card])?;
-    }
-    // the session, and the memory it takes on the card, is gone when this ends
-    let mut session = builder.commit_from_file(model)?;
-    inputs
-        .iter()
-        .map(|input| {
-            let input = TensorRef::from_array_view((shape, input.as_slice()))?;
-            let outputs = session.run(ort::inputs![input])?;
-            let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
-            Ok(values.to_vec())
-        })
-        .collect()
+fn infer(session: &mut Session, shape: [usize; 4], input: &[f32]) -> ort::Result<Vec<f32>> {
+    let input = TensorRef::from_array_view((shape, input))?;
+    let outputs = session.run(ort::inputs![input])?;
+    let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
+    Ok(values.to_vec())
 }
 
 /// Many systems without a graphics card have a Vulkan driver that imitates
