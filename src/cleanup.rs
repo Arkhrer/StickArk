@@ -13,15 +13,24 @@ const CERTAIN: f32 = 0.6; // alpha from which a pixel surely belongs to the char
 const DOUBTFUL: f32 = 0.06; // average alpha that tells a doubtful area from a real hole
 const MIN_AREA: f32 = 0.01; // smaller pieces, relative to the whole, are leftovers
 
+/// What to do with a white outline that came with the image.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OldOutline {
+    Keep,
+    /// Remove it if there is one.
+    Detect,
+    /// Remove it; it is already known that there is one.
+    Remove,
+}
+
 /// Cleans the transparency of a cutout, or returns `None` if nothing is left.
-///
-/// `remove_outline` also takes out a white outline that came with the image.
-pub fn clean_cutout(cutout: &RgbaImage, remove_outline: bool) -> Option<RgbaImage> {
-    let mut alpha = Grid::from_fn(cutout.width(), cutout.height(), |x, y| {
-        cutout.get_pixel(x, y)[3] as f32 / 255.0
-    });
+pub fn clean_cutout(cutout: &RgbaImage, old_outline: OldOutline) -> Option<RgbaImage> {
+    let mut alpha = alpha_of(cutout);
     let mut character = silhouette(&alpha);
-    if remove_outline && let Some(outline) = find_white_outline(cutout, &character) {
+    if old_outline != OldOutline::Keep
+        && let Some(outline) =
+            find_white_outline(cutout, &character, old_outline == OldOutline::Remove)
+    {
         character = peel(&character, &outline);
         alpha = alpha.combine(&near(&outline, 3.0), |a, near| if near { 0.0 } else { a });
     }
@@ -35,6 +44,39 @@ pub fn clean_cutout(cutout: &RgbaImage, remove_outline: bool) -> Option<RgbaImag
         pixel[3] = (alpha * 255.0).round() as u8;
     }
     Some(result)
+}
+
+/// Erases loose dots, common in GIFs that came without a background, and leaves
+/// everything else as it is.
+pub fn remove_specks(cutout: &RgbaImage) -> RgbaImage {
+    let solid = alpha_of(cutout).map(|alpha| alpha >= 0.5);
+    let total = solid.count();
+    let large = |region: &[(u32, u32)]| region.len() * 500 > total;
+    // the soft edges of what stays are close to it
+    let kept = near(
+        &keep_regions(&solid, Neighbors::SidesAndCorners, large),
+        2.0,
+    );
+
+    let mut result = cutout.clone();
+    for (x, y, pixel) in result.enumerate_pixels_mut() {
+        if !kept.get(x, y) {
+            pixel[3] = 0;
+        }
+    }
+    result
+}
+
+/// Whether a cutout has a white outline that came with the image.
+pub fn has_old_outline(cutout: &RgbaImage) -> bool {
+    let character = silhouette(&alpha_of(cutout));
+    find_white_outline(cutout, &character, false).is_some()
+}
+
+fn alpha_of(image: &RgbaImage) -> Grid<f32> {
+    Grid::from_fn(image.width(), image.height(), |x, y| {
+        image.get_pixel(x, y)[3] as f32 / 255.0
+    })
 }
 
 /// The character: what is certain, plus the inner areas left in doubt.
@@ -145,7 +187,7 @@ mod tests {
     #[test]
     fn removes_loose_specks() {
         let dirty = cutout(|x, y| (x < 4 && y < 4).then_some(255));
-        let clean = clean_cutout(&dirty, false).unwrap();
+        let clean = clean_cutout(&dirty, OldOutline::Keep).unwrap();
 
         assert_eq!(clean.get_pixel(1, 1)[3], 0);
         assert_eq!(clean.get_pixel(50, 50)[3], 255);
@@ -158,7 +200,7 @@ mod tests {
             (60..70, 60..70) => Some(0),  // a real hole
             _ => None,
         });
-        let clean = clean_cutout(&dirty, false).unwrap();
+        let clean = clean_cutout(&dirty, OldOutline::Keep).unwrap();
 
         assert_eq!(clean.get_pixel(35, 35)[3], 255);
         assert_eq!(clean.get_pixel(65, 65)[3], 0);
@@ -166,7 +208,7 @@ mod tests {
 
     #[test]
     fn nothing_solid_leaves_nothing() {
-        assert!(clean_cutout(&RgbaImage::new(10, 10), true).is_none());
+        assert!(clean_cutout(&RgbaImage::new(10, 10), OldOutline::Detect).is_none());
     }
 
     #[test]
@@ -179,13 +221,30 @@ mod tests {
                 (false, false) => Rgba([0; 4]),
             }
         });
-        let alpha_at = |remove, x| {
-            let clean = clean_cutout(&sticker, remove).unwrap();
+        let alpha_at = |old_outline, x| {
+            let clean = clean_cutout(&sticker, old_outline).unwrap();
             clean.get_pixel(x, 200)[3]
         };
 
-        assert_eq!(alpha_at(false, 87), 255); // the outline stays
-        assert_eq!(alpha_at(true, 87), 0); // the outline is gone
-        assert_eq!(alpha_at(true, 110), 255); // the character is not
+        assert_eq!(alpha_at(OldOutline::Keep, 87), 255); // the outline stays
+        assert_eq!(alpha_at(OldOutline::Detect, 87), 0); // the outline is gone
+        assert_eq!(alpha_at(OldOutline::Detect, 110), 255); // the character is not
+    }
+
+    #[test]
+    fn specks_go_away_but_soft_edges_stay() {
+        let mut cutout = RgbaImage::new(100, 100);
+        for y in 20..80 {
+            for x in 20..80 {
+                cutout.put_pixel(x, y, Rgba([90, 90, 90, 255]));
+            }
+            cutout.put_pixel(80, y, Rgba([90, 90, 90, 60]));
+        }
+        cutout.put_pixel(5, 5, Rgba([0, 0, 0, 255]));
+
+        let clean = remove_specks(&cutout);
+        assert_eq!(clean.get_pixel(5, 5)[3], 0);
+        assert_eq!(clean.get_pixel(80, 50)[3], 60);
+        assert_eq!(clean.get_pixel(50, 50)[3], 255);
     }
 }

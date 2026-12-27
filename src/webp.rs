@@ -3,13 +3,16 @@
 //! The `image` crate only writes WebP without losses, and those files are too
 //! large for WhatsApp. This uses libwebp, the official library, written in C.
 
-use std::ptr;
+use std::ptr::{self, NonNull};
 
 use image::RgbaImage;
-use libwebp_sys::{WebPEncodeRGBA, WebPFree};
+use libwebp_sys::*;
 
 const BEST_QUALITY: u32 = 95; // above this, files grow without looking better
 const WORST_QUALITY: u32 = 10;
+/// How well to keep the transparency of animations, from 0 to 100. Below
+/// this, soft shadows turn into steps.
+const ALPHA_QUALITY: i32 = 75;
 
 /// Encodes with the best quality that takes at most `limit` bytes, or returns
 /// `None` if not even the worst one fits.
@@ -45,6 +48,110 @@ fn encode(image: &RgbaImage, quality: f32) -> Option<Vec<u8>> {
         file
     };
     (!file.is_empty()).then_some(file)
+}
+
+/// Encodes an animation that repeats forever. `durations` has the time of each
+/// frame, in milliseconds. Returns `None` if libwebp refuses something.
+pub fn encode_animation(frames: &[&RgbaImage], durations: &[u32], quality: f32) -> Option<Vec<u8>> {
+    let (width, height) = frames.first()?.dimensions();
+    let same_size = frames
+        .iter()
+        .all(|frame| frame.dimensions() == (width, height));
+    if !same_size || frames.len() != durations.len() {
+        return None;
+    }
+    let mut config = WebPConfig::new().ok()?;
+    config.quality = quality;
+    config.alpha_quality = ALPHA_QUALITY;
+
+    let mut encoder = AnimationEncoder::new(width, height)?;
+    let mut time = 0;
+    for (frame, duration) in frames.iter().zip(durations) {
+        encoder.add(frame, time, &config)?;
+        time += i32::try_from(*duration).ok()?;
+    }
+    encoder.finish(time)
+}
+
+/// The encoder of libwebp, freed when this goes out of scope, even when an
+/// error interrupts the work.
+struct AnimationEncoder(NonNull<WebPAnimEncoder>);
+
+impl AnimationEncoder {
+    fn new(width: u32, height: u32) -> Option<Self> {
+        let (width, height) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
+        let version = WebPGetMuxABIVersion();
+        // SAFETY: the options are plain numbers, for which zero is valid, and
+        // libwebp fills them before they are used.
+        let encoder = unsafe {
+            let mut options: WebPAnimEncoderOptions = std::mem::zeroed();
+            if WebPAnimEncoderOptionsInitInternal(&mut options, version) == 0 {
+                return None;
+            }
+            // a complete frame every few ones, so that errors do not pile up
+            options.kmin = 3;
+            options.kmax = 5;
+            WebPAnimEncoderNewInternal(width, height, &options, version)
+        };
+        NonNull::new(encoder).map(Self)
+    }
+
+    /// Adds a frame that appears at `time`, in milliseconds.
+    fn add(&mut self, frame: &RgbaImage, time: i32, config: &WebPConfig) -> Option<()> {
+        let mut picture = Picture::new(frame)?;
+        // SAFETY: the encoder, the picture and the settings are all valid, and
+        // libwebp does not keep the last two after this call.
+        let added = unsafe { WebPAnimEncoderAdd(self.0.as_ptr(), &mut picture.0, time, config) };
+        (added != 0).then_some(())
+    }
+
+    /// Ends the last frame at `time` and returns the file.
+    fn finish(self, time: i32) -> Option<Vec<u8>> {
+        let mut data = WebPData::default();
+        // SAFETY: a null frame is how libwebp marks the end. When assembling
+        // works, `data` points to `size` bytes that are ours to free.
+        unsafe {
+            let encoder = self.0.as_ptr();
+            let done = WebPAnimEncoderAdd(encoder, ptr::null_mut(), time, ptr::null()) != 0
+                && WebPAnimEncoderAssemble(encoder, &mut data) != 0;
+            let file = (done && !data.bytes.is_null())
+                .then(|| std::slice::from_raw_parts(data.bytes, data.size).to_vec());
+            WebPDataClear(&mut data);
+            file
+        }
+    }
+}
+
+impl Drop for AnimationEncoder {
+    fn drop(&mut self) {
+        // SAFETY: the encoder is valid, and nobody can use it after this.
+        unsafe { WebPAnimEncoderDelete(self.0.as_ptr()) }
+    }
+}
+
+/// An image in the format of libwebp, also freed automatically.
+struct Picture(WebPPicture);
+
+impl Picture {
+    fn new(image: &RgbaImage) -> Option<Self> {
+        let mut picture = Self(WebPPicture::new().ok()?);
+        picture.0.width = i32::try_from(image.width()).ok()?;
+        picture.0.height = i32::try_from(image.height()).ok()?;
+        picture.0.use_argb = 1;
+        let row_length = picture.0.width.checked_mul(4)?;
+        // SAFETY: `image` has `height` rows of `row_length` bytes, and libwebp
+        // copies them.
+        let imported =
+            unsafe { WebPPictureImportRGBA(&mut picture.0, image.as_raw().as_ptr(), row_length) };
+        (imported != 0).then_some(picture)
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        // SAFETY: the picture was initialized in `new`.
+        unsafe { WebPPictureFree(&mut self.0) }
+    }
 }
 
 #[cfg(test)]
@@ -85,5 +192,31 @@ mod tests {
     #[test]
     fn an_empty_image_is_refused() {
         assert!(encode(&RgbaImage::new(0, 0), 80.0).is_none());
+    }
+
+    #[test]
+    fn animation_keeps_frames_and_times() {
+        use image::AnimationDecoder;
+        use image::codecs::webp::WebPDecoder;
+
+        let color = |red| RgbaImage::from_pixel(64, 64, Rgba([red, 40, 90, 255]));
+        let (first, second) = (color(20), color(220));
+        let file = encode_animation(&[&first, &second], &[120, 300], 80.0).unwrap();
+
+        let decoder = WebPDecoder::new(std::io::Cursor::new(file)).unwrap();
+        let frames = decoder.into_frames().collect_frames().unwrap();
+        let times: Vec<u32> = frames
+            .iter()
+            .map(|f| f.delay().numer_denom_ms().0)
+            .collect();
+        assert_eq!(times, [120, 300]);
+        assert!(frames[1].buffer().get_pixel(30, 30)[0] > 200);
+    }
+
+    #[test]
+    fn animation_refuses_mixed_sizes() {
+        let (small, large) = (RgbaImage::new(10, 10), RgbaImage::new(20, 20));
+        assert!(encode_animation(&[&small, &large], &[100, 100], 80.0).is_none());
+        assert!(encode_animation(&[], &[], 80.0).is_none());
     }
 }

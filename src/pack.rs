@@ -50,7 +50,7 @@ impl PackInfo {
 pub struct FinishedSticker {
     /// The contents of the .webp file.
     pub file: Vec<u8>,
-    /// The same image before being compressed.
+    /// The image before being compressed; in animations, the first frame.
     pub image: RgbaImage,
 }
 

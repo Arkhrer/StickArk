@@ -2,15 +2,26 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use image::RgbaImage;
+use rayon::prelude::*;
 
-use crate::cleanup::clean_cutout;
+use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
 use crate::engine::{Engine, Processor};
+use crate::film::Film;
 use crate::fringes::clean_fringes;
 use crate::pack::FinishedSticker;
-use crate::picture::{Treatment, cut_out, finish_cutout, is_cutout};
-use crate::sticker::{Style, make_sticker};
+use crate::picture::{FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, is_cutout};
+use crate::prepare::{content_bounds, join_bounds};
+use crate::sticker::{Style, draw, make_sticker};
+use crate::timing::{Shot, cut, resample};
+use crate::webp::encode_animation;
+
+/// WhatsApp refuses animations longer than this, in milliseconds,
+const MAX_LENGTH: u32 = 10_000;
+/// and larger than this, in bytes.
+const MAX_ANIMATION_BYTES: usize = 500_000;
+const ANIMATION_QUALITY: f32 = 50.0;
 
 /// Everything a person can choose.
 pub struct Options {
@@ -21,22 +32,47 @@ pub struct Options {
     /// Also clean images that already came without a background.
     pub clean: bool,
     pub processor: Processor,
+    pub timing: Timing,
 }
 
-/// An image to turn into a sticker.
+/// Which part of an animation to use, in milliseconds.
+pub struct Timing {
+    pub start: u32,
+    /// `None` goes to the end.
+    pub end: Option<u32>,
+    /// The most frames per second.
+    pub rate: f64,
+}
+
+/// An image or animation to turn into a sticker.
 pub struct Source {
     /// The file it came from, for error messages.
     name: String,
-    image: RgbaImage,
+    content: Content,
+}
+
+enum Content {
+    Still(RgbaImage),
+    Animated(Film),
 }
 
 impl Source {
     pub fn open(path: &Path) -> Result<Self> {
         let name = path.display().to_string();
-        let image = image::open(path).with_context(|| format!("could not open {name}"))?;
-        Ok(Self {
-            name,
-            image: image.into_rgba8(),
+        let content = Content::open(path).with_context(|| format!("could not open {name}"))?;
+        Ok(Self { name, content })
+    }
+
+    pub fn is_animated(&self) -> bool {
+        matches!(self.content, Content::Animated(_))
+    }
+}
+
+impl Content {
+    fn open(path: &Path) -> Result<Self> {
+        Ok(match Film::open(path)? {
+            Some(film) => Self::Animated(film),
+            None => Self::Still(image::open(path)?.into_rgba8()),
         })
     }
 }
@@ -55,41 +91,60 @@ impl Maker {
     }
 
     /// Makes one sticker from each source, in the same order.
-    pub fn make(&mut self, mut sources: Vec<Source>) -> Result<Vec<FinishedSticker>> {
-        let had_background: Vec<bool> = sources
-            .iter()
-            .map(|source| !is_cutout(&source.image))
-            .collect();
-        self.cut_out_marked(&mut sources, &had_background)?;
+    pub fn make(&mut self, sources: Vec<Source>) -> Result<Vec<FinishedSticker>> {
+        let mut images = Vec::new();
+        let mut films = Vec::new();
+        for Source { name, content } in sources {
+            match content {
+                Content::Still(image) => images.push((name, image)),
+                Content::Animated(film) => films.push((name, film)),
+            }
+        }
+        ensure!(
+            images.is_empty() || films.is_empty(),
+            "WhatsApp does not mix still and animated stickers in one pack; make two"
+        );
+        if films.is_empty() {
+            return self.make_still(images);
+        }
+        films
+            .into_iter()
+            .map(|(name, film)| self.make_animated(film).with_context(|| failure(&name)))
+            .collect()
+    }
 
-        sources
+    fn make_still(&mut self, mut images: Vec<(String, RgbaImage)>) -> Result<Vec<FinishedSticker>> {
+        let had_background: Vec<bool> = images.iter().map(|(_, image)| !is_cutout(image)).collect();
+        self.cut_out_marked(&mut images, &had_background)?;
+
+        images
             .iter()
             .zip(had_background)
-            .map(|(source, had_background)| {
-                self.finish(&source.image, had_background)
-                    .with_context(|| format!("could not make a sticker of {}", source.name))
+            .map(|((name, image), had_background)| {
+                self.finish(image, had_background)
+                    .with_context(|| failure(name))
             })
             .collect()
     }
 
     /// Cuts out the images marked in `marks`, all together, which is faster.
-    fn cut_out_marked(&mut self, sources: &mut [Source], marks: &[bool]) -> Result<()> {
+    fn cut_out_marked(&mut self, images: &mut [(String, RgbaImage)], marks: &[bool]) -> Result<()> {
         let mut places = Vec::new();
         let mut pictures = Vec::new();
-        for (source, marked) in sources.iter_mut().zip(marks) {
+        for ((_, image), marked) in images.iter_mut().zip(marks) {
             if *marked {
-                pictures.push(std::mem::take(&mut source.image)); // leaves an empty image there
-                places.push(&mut source.image);
+                pictures.push(std::mem::take(image)); // leaves an empty image there
+                places.push(image);
             }
         }
-        let cutouts = self.cut_out(pictures)?;
+        let cutouts = self.cut_out(pictures, STILL_SIZE)?;
         for (place, cutout) in places.into_iter().zip(cutouts) {
             *place = cutout;
         }
         Ok(())
     }
 
-    fn cut_out(&mut self, images: Vec<RgbaImage>) -> Result<Vec<RgbaImage>> {
+    fn cut_out(&mut self, images: Vec<RgbaImage>, max_size: u32) -> Result<Vec<RgbaImage>> {
         if images.is_empty() {
             return Ok(images); // no need to start the engine
         }
@@ -100,7 +155,7 @@ impl Maker {
                 self.engine.insert(engine)
             }
         };
-        cut_out(engine, images, &self.options.treatment)
+        cut_out(engine, images, &self.options.treatment, max_size)
     }
 
     /// The last fixes, the effects and the file.
@@ -120,7 +175,7 @@ impl Maker {
         if self.options.treatment.method.is_none() {
             return Some(image.clone()); // the person wants the background
         }
-        finish_cutout(image, self.options.keep_outline)
+        finish_cutout(image, self.old_outline())
     }
 
     fn fix_given_cutout(&self, image: &RgbaImage) -> Option<RgbaImage> {
@@ -129,10 +184,113 @@ impl Maker {
             image = clean_fringes(&image);
         }
         if self.options.clean {
-            image = clean_cutout(&image, !self.options.keep_outline)?;
+            image = clean_cutout(&image, self.old_outline())?;
         }
         Some(image)
     }
+
+    fn old_outline(&self) -> OldOutline {
+        if self.options.keep_outline {
+            OldOutline::Keep
+        } else {
+            OldOutline::Detect
+        }
+    }
+
+    fn make_animated(&mut self, film: Film) -> Result<FinishedSticker> {
+        let shots = self.choose_shots(&film)?;
+        let mut images: Vec<RgbaImage> = film.frames.into_iter().map(|frame| frame.image).collect();
+        // no frame appears in two shots, so each one can be taken from the list
+        let frames: Vec<RgbaImage> = shots
+            .iter()
+            .map(|shot| std::mem::take(&mut images[shot.frame]))
+            .collect();
+
+        let had_background = !is_cutout(&frames[0]);
+        let frames = if had_background {
+            self.cut_out(frames, FRAME_SIZE)?
+        } else {
+            frames
+        };
+        let cutouts = self.finish_frames(frames, had_background);
+        let stickers = self.draw_frames(&cutouts)?;
+
+        let images: Vec<&RgbaImage> = stickers.iter().collect();
+        let durations: Vec<u32> = shots.iter().map(|shot| shot.duration).collect();
+        let file = encode_animation(&images, &durations, ANIMATION_QUALITY)
+            .context("could not write the animation")?;
+        ensure!(
+            file.len() <= MAX_ANIMATION_BYTES,
+            "the animation takes {} KB and WhatsApp accepts 500; choose a shorter part",
+            file.len() / 1000
+        );
+        let image = stickers.into_iter().next().context("no frames")?;
+        Ok(FinishedSticker { file, image })
+    }
+
+    /// The frames that will appear, already at the right pace.
+    fn choose_shots(&self, film: &Film) -> Result<Vec<Shot>> {
+        let timing = &self.options.timing;
+        let end = timing.end.unwrap_or(u32::MAX).min(film.length());
+        ensure!(
+            end.saturating_sub(timing.start) <= MAX_LENGTH,
+            "WhatsApp accepts at most 10 seconds; choose a part with --start and --end"
+        );
+        let shots = resample(&cut(&film.durations(), timing.start, end), timing.rate);
+        ensure!(shots.len() > 1, "the chosen part has a single frame");
+        Ok(shots)
+    }
+
+    /// Cleans the edges, with the same decisions for all frames.
+    fn finish_frames(&self, frames: Vec<RgbaImage>, had_background: bool) -> Vec<RgbaImage> {
+        let options = &self.options;
+        if had_background && options.treatment.method.is_none() {
+            return frames; // the person wants the background
+        }
+        if !had_background && !options.clean {
+            return frames
+                .into_par_iter()
+                .map(|frame| remove_specks(&frame))
+                .collect();
+        }
+        let old_outline = if !options.keep_outline && most_have_outline(&frames) {
+            OldOutline::Remove
+        } else {
+            OldOutline::Keep
+        };
+        frames
+            .into_par_iter()
+            .map(|frame| {
+                // a frame where nobody appears is still part of the animation
+                let empty = || RgbaImage::new(frame.width(), frame.height());
+                finish_cutout(&frame, old_outline).unwrap_or_else(empty)
+            })
+            .collect()
+    }
+
+    /// Draws all frames with one framing, so that the character does not jump.
+    fn draw_frames(&self, cutouts: &[RgbaImage]) -> Result<Vec<RgbaImage>> {
+        let bounds = cutouts
+            .par_iter()
+            .filter_map(content_bounds)
+            .reduce_with(join_bounds)
+            .context("there is nothing solid in it")?;
+        Ok(cutouts
+            .par_iter()
+            .map(|cutout| draw(cutout, bounds, &self.options.style))
+            .collect())
+    }
+}
+
+/// Decided once for the whole animation, or the old outline would flicker.
+fn most_have_outline(frames: &[RgbaImage]) -> bool {
+    let samples: Vec<&RgbaImage> = frames.iter().step_by((frames.len() / 8).max(1)).collect();
+    let outlined = samples.par_iter().filter(|frame| has_old_outline(frame));
+    outlined.count() * 2 >= samples.len()
+}
+
+fn failure(name: &str) -> String {
+    format!("could not make a sticker of {name}")
 }
 
 /// Keeps a single line up to date while a slow task goes on.

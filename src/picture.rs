@@ -5,7 +5,7 @@ use image::imageops::{self, FilterType};
 use image::{DynamicImage, RgbImage, RgbaImage};
 
 use crate::background::{Method, find_subjects};
-use crate::cleanup::clean_cutout;
+use crate::cleanup::{OldOutline, clean_cutout};
 use crate::edge_colors::recover_edge_colors;
 use crate::engine::Engine;
 use crate::fringes::clean_fringes;
@@ -13,7 +13,10 @@ use crate::restore::{enlarge, reduce_noise};
 
 /// The measures used by the cleanup assume an image between these sizes.
 const MIN_SIZE: u32 = 1024;
-const MAX_SIZE: u32 = 1536;
+/// The best size for a still image.
+pub const STILL_SIZE: u32 = 1536;
+/// Animations use less, since every frame takes time and memory.
+pub const FRAME_SIZE: u32 = 1024;
 
 /// What to do with an image before making a sticker out of it.
 pub struct Treatment {
@@ -38,6 +41,7 @@ pub fn cut_out(
     engine: &mut Engine,
     images: Vec<RgbaImage>,
     treatment: &Treatment,
+    max_size: u32,
 ) -> Result<Vec<RgbaImage>> {
     let mut images: Vec<RgbImage> = images
         .into_iter()
@@ -52,7 +56,10 @@ pub fn cut_out(
     if treatment.enlarge {
         images = enlarge_small(engine, images).context("could not enlarge the image")?;
     }
-    images = images.into_iter().map(to_working_size).collect();
+    images = images
+        .into_iter()
+        .map(|image| to_working_size(image, max_size))
+        .collect();
     if treatment.clean_colors && (treatment.enlarge || treatment.reduce_noise) {
         // the models sharpen what was left
         images = images.into_iter().map(without_fringes).collect();
@@ -73,8 +80,8 @@ pub fn cut_out(
 }
 
 /// Fixes the edges of what `cut_out` returns, or `None` if nothing was left.
-pub fn finish_cutout(cutout: &RgbaImage, keep_outline: bool) -> Option<RgbaImage> {
-    clean_cutout(cutout, !keep_outline).map(|cutout| recover_edge_colors(&cutout))
+pub fn finish_cutout(cutout: &RgbaImage, old_outline: OldOutline) -> Option<RgbaImage> {
+    clean_cutout(cutout, old_outline).map(|cutout| recover_edge_colors(&cutout))
 }
 
 fn enlarge_small(engine: &mut Engine, mut images: Vec<RgbImage>) -> Result<Vec<RgbImage>> {
@@ -101,10 +108,10 @@ fn without_fringes(image: RgbImage) -> RgbImage {
     DynamicImage::from(clean_fringes(&to_rgba(image))).into_rgb8()
 }
 
-fn to_working_size(image: RgbImage) -> RgbImage {
+fn to_working_size(image: RgbImage, max_size: u32) -> RgbImage {
     let (width, height) = image.dimensions();
     let longest = width.max(height);
-    let target = longest.clamp(MIN_SIZE, MAX_SIZE);
+    let target = longest.clamp(MIN_SIZE, max_size);
     if target == longest {
         return image;
     }
@@ -131,7 +138,10 @@ mod tests {
 
     #[test]
     fn working_size_keeps_the_proportion() {
-        let size = |width, height| to_working_size(RgbImage::new(width, height)).dimensions();
+        let size = |width, height| {
+            let image = RgbImage::new(width, height);
+            to_working_size(image, 1536).dimensions()
+        };
 
         assert_eq!(size(512, 256), (1024, 512)); // too small
         assert_eq!(size(1200, 900), (1200, 900)); // just right

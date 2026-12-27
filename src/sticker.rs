@@ -5,7 +5,8 @@ use image::RgbaImage;
 use crate::outline::{line, outline, solid_shape};
 use crate::paint::{BLACK, WHITE, paint_behind};
 use crate::prepare::{
-    DRAWING_SCALE, center_on_canvas, crop_to_content, premultiply, shrink_to_sticker, unpremultiply,
+    Bounds, DRAWING_SCALE, center_on_canvas, content_bounds, crop, premultiply, shrink_to_sticker,
+    unpremultiply,
 };
 use crate::shadow::add_soft_shadow;
 
@@ -20,7 +21,13 @@ pub struct Style {
 
 /// Draws the sticker, or returns `None` if the cutout is fully transparent.
 pub fn make_sticker(cutout: &RgbaImage, style: &Style) -> Option<RgbaImage> {
-    let cropped = crop_to_content(cutout)?;
+    Some(draw(cutout, content_bounds(cutout)?, style))
+}
+
+/// Draws the sticker with a given framing. The frames of an animation must all
+/// use the same, or the character would jump around.
+pub fn draw(cutout: &RgbaImage, bounds: Bounds, style: &Style) -> RgbaImage {
+    let cropped = crop(cutout, bounds);
     let padding = style.line + style.outline + MARGIN;
     let mut drawing = center_on_canvas(&premultiply(&cropped), padding);
 
@@ -40,7 +47,7 @@ pub fn make_sticker(cutout: &RgbaImage, style: &Style) -> Option<RgbaImage> {
     if style.shadow {
         add_soft_shadow(&mut drawing, scale);
     }
-    Some(unpremultiply(&shrink_to_sticker(&drawing)))
+    unpremultiply(&shrink_to_sticker(&drawing))
 }
 
 #[cfg(test)]

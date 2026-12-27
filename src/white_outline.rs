@@ -18,7 +18,10 @@ const EDGE: f32 = 5.0; // how deep the blurred edge of the cutout goes
 const MIN_HALF_WIDTH: f32 = 5.0; // thinner strips are highlights, not outline
 
 /// The pixels of the white outline around `character`, or `None` without one.
-pub fn find_white_outline(image: &RgbaImage, character: &Mask) -> Option<Mask> {
+///
+/// `certain` is for when the outline was already seen, in another frame of the
+/// same animation, and even a small piece of it counts.
+pub fn find_white_outline(image: &RgbaImage, character: &Mask, certain: bool) -> Option<Mask> {
     let (width, height) = character.size();
     let max_width = (MAX_WIDTH * width.max(height) as f32).round() as u32;
 
@@ -54,7 +57,8 @@ pub fn find_white_outline(image: &RgbaImage, character: &Mask) -> Option<Mask> {
     // an outline follows a good part of the border; a highlight does not
     let border = near(&outside, 1.0).and(character);
     let covered = border.and(&near(&strip, 8.0)).count();
-    if covered * 4 < border.count() || strip.count() < covered * 6 || !strip.any() {
+    let convincing = covered * 4 >= border.count() && strip.count() >= covered * 6;
+    if !strip.any() || !(certain || convincing) {
         return None;
     }
     let with_edge = near(&strip, 6.0).and(&strip.or(&edge));
@@ -118,7 +122,7 @@ mod tests {
     #[test]
     fn finds_an_outline_all_around() {
         let (image, character) = square(14);
-        let outline = find_white_outline(&image, &character).unwrap();
+        let outline = find_white_outline(&image, &character, false).unwrap();
 
         assert!(outline.get(85, 200)); // 5 pixels deep
         assert!(!outline.get(200, 200)); // the middle of the square
@@ -128,12 +132,12 @@ mod tests {
     #[test]
     fn no_white_means_no_outline() {
         let (image, character) = square(0);
-        assert!(find_white_outline(&image, &character).is_none());
+        assert!(find_white_outline(&image, &character, false).is_none());
     }
 
     #[test]
     fn light_clothes_are_not_an_outline() {
         let (image, character) = square(60); // too wide
-        assert!(find_white_outline(&image, &character).is_none());
+        assert!(find_white_outline(&image, &character, false).is_none());
     }
 }

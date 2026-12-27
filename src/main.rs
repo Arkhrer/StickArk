@@ -3,6 +3,7 @@ mod cleanup;
 mod distance;
 mod edge_colors;
 mod engine;
+mod film;
 mod fringes;
 mod grid;
 mod maker;
@@ -16,32 +17,33 @@ mod regions;
 mod restore;
 mod shadow;
 mod sticker;
+mod timing;
 mod webp;
 mod white_outline;
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 
 use background::Method;
 use engine::Processor;
-use maker::{Maker, Options, Source};
+use maker::{Maker, Options, Source, Timing};
 use pack::{PackInfo, write_pack};
 use picture::Treatment;
 use sticker::Style;
 
 /// Turns images into stickers.
 ///
-/// With one image, saves one sticker. To make a pack for the phone, give
-/// several images and an output that ends in .wastickers.
+/// With one image or GIF, saves one sticker. To make a pack for the phone, give
+/// several of them and an output that ends in .wastickers.
 #[derive(Parser)]
 #[command(version, override_usage = "stickark [OPTIONS] <IMAGE>... <OUTPUT>")]
 struct Args {
-    /// Images to use and, last, where to save: .webp or .png for a sticker,
-    /// .wastickers for a pack. The background of the images is removed unless
-    /// already transparent
+    /// Images or GIFs to use and, last, where to save: .webp or .png for a
+    /// sticker, .wastickers for a pack. The background of the images is removed
+    /// unless already transparent
     // a single list, because clap only accepts options in the middle this way
     #[arg(required = true)]
     files: Vec<PathBuf>,
@@ -51,6 +53,15 @@ struct Args {
     /// Who made the pack (required for packs)
     #[arg(long)]
     author: Option<String>,
+    /// Where to start in an animation, in seconds
+    #[arg(long, default_value_t = 0.0, value_parser = seconds)]
+    start: f64,
+    /// Where to stop in an animation, in seconds [default: the end]
+    #[arg(long, value_parser = seconds)]
+    end: Option<f64>,
+    /// The most frames per second in an animation
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(2..=50))]
+    fps: u32,
     /// Width of the black line around the image, in pixels (0 for none)
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=20))]
     line: u32,
@@ -102,10 +113,15 @@ fn main() -> Result<()> {
 }
 
 fn save_sticker(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
-    let [_] = inputs else {
+    let [input] = inputs else {
         bail!("several images only fit in a pack; use an output that ends in .wastickers");
     };
-    let sticker = Maker::new(options(args)).make(open(inputs)?)?.remove(0);
+    let source = Source::open(input)?;
+    ensure!(
+        extension(output) == "webp" || !source.is_animated(),
+        "an animated sticker must be saved as .webp"
+    );
+    let sticker = Maker::new(options(args)).make(vec![source])?.remove(0);
     let result = if extension(output) == "webp" {
         fs::write(output, sticker.file).map_err(anyhow::Error::from)
     } else {
@@ -120,18 +136,19 @@ fn save_pack(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
     let author = args.author.as_deref().context("a pack needs --author")?;
     let info = PackInfo::new(title, author, inputs.len())?;
 
-    let stickers = Maker::new(options(args)).make(open(inputs)?)?;
+    let sources: Vec<Source> = inputs
+        .iter()
+        .map(|input| Source::open(input))
+        .collect::<Result<_>>()?;
+    let stickers = Maker::new(options(args)).make(sources)?;
     File::create(output)
         .map_err(Into::into)
         .and_then(|file| write_pack(file, &info, &stickers))
         .with_context(|| format!("could not save {}", output.display()))
 }
 
-fn open(inputs: &[PathBuf]) -> Result<Vec<Source>> {
-    inputs.iter().map(|input| Source::open(input)).collect()
-}
-
 fn options(args: &Args) -> Options {
+    let milliseconds = |seconds: f64| (seconds * 1000.0).round() as u32;
     Options {
         style: Style {
             line: args.line,
@@ -151,6 +168,19 @@ fn options(args: &Args) -> Options {
         } else {
             Processor::GraphicsCard
         },
+        timing: Timing {
+            start: milliseconds(args.start),
+            end: args.end.map(milliseconds),
+            rate: args.fps.into(),
+        },
+    }
+}
+
+/// Reads a time given by the person.
+fn seconds(text: &str) -> Result<f64, String> {
+    match text.replace(',', ".").parse() {
+        Ok(value) if (0.0..=3600.0).contains(&value) => Ok(value),
+        _ => Err("expected a number of seconds, such as 1.5".to_string()),
     }
 }
 
@@ -171,5 +201,12 @@ mod tests {
 
         assert_eq!(args.files.len(), 3);
         assert_eq!((args.line, args.outline, args.cpu), (3, 8, true));
+    }
+
+    #[test]
+    fn seconds_accept_a_comma() {
+        assert_eq!(seconds("1,5"), Ok(1.5));
+        assert!(seconds("-1").is_err());
+        assert!(seconds("a lot").is_err());
     }
 }

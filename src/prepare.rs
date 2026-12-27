@@ -9,27 +9,25 @@ const STICKER_SIZE: u32 = 512;
 const CANVAS_SIZE: u32 = STICKER_SIZE * DRAWING_SCALE;
 const MIN_ALPHA: u8 = 8; // anything fainter counts as empty
 
-/// Finds the corners of the visible area, or `None` if everything is transparent.
-fn content_bounds(cutout: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
-    let mut bounds = None;
-    for (x, y, pixel) in cutout.enumerate_pixels() {
-        if pixel[3] > MIN_ALPHA {
-            bounds = match bounds {
-                None => Some((x, y, x, y)),
-                Some((left, top, right, bottom)) => {
-                    Some((left.min(x), top.min(y), right.max(x), bottom.max(y)))
-                }
-            };
-        }
-    }
-    bounds
+/// The corners of an area: left, top, right and bottom, all inside it.
+pub type Bounds = (u32, u32, u32, u32);
+
+/// Finds the visible area, or `None` if everything is transparent.
+pub fn content_bounds(cutout: &RgbaImage) -> Option<Bounds> {
+    let visible = cutout
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel[3] > MIN_ALPHA);
+    visible.map(|(x, y, _)| (x, y, x, y)).reduce(join_bounds)
 }
 
-/// Cuts off the empty borders around the content.
-pub fn crop_to_content(cutout: &RgbaImage) -> Option<RgbaImage> {
-    let (left, top, right, bottom) = content_bounds(cutout)?;
+/// The smallest area that contains both.
+pub fn join_bounds(a: Bounds, b: Bounds) -> Bounds {
+    (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+}
+
+pub fn crop(cutout: &RgbaImage, (left, top, right, bottom): Bounds) -> RgbaImage {
     let (width, height) = (right - left + 1, bottom - top + 1);
-    Some(imageops::crop_imm(cutout, left, top, width, height).to_image())
+    imageops::crop_imm(cutout, left, top, width, height).to_image()
 }
 
 /// Converts to 0.0..=1.0 and multiplies each color by its alpha, so that the
@@ -96,7 +94,7 @@ mod tests {
         cutout.put_pixel(6, 4, Rgba([255, 0, 0, 255]));
 
         assert_eq!(content_bounds(&cutout), Some((2, 3, 6, 4)));
-        assert_eq!(crop_to_content(&cutout).unwrap().dimensions(), (5, 2));
+        assert_eq!(crop(&cutout, (2, 3, 6, 4)).dimensions(), (5, 2));
     }
 
     #[test]
