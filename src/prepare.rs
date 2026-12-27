@@ -3,8 +3,10 @@
 use image::imageops::{self, FilterType};
 use image::{Rgba, Rgba32FImage, RgbaImage};
 
+/// Everything is drawn at twice the final size, so that shrinking smooths the edges.
+pub const DRAWING_SCALE: u32 = 2;
 const STICKER_SIZE: u32 = 512;
-const PADDING: u32 = 32; // room for the outline, the line and the shadow
+const CANVAS_SIZE: u32 = STICKER_SIZE * DRAWING_SCALE;
 const MIN_ALPHA: u8 = 8; // anything fainter counts as empty
 
 /// Finds the corners of the visible area, or `None` if everything is transparent.
@@ -49,19 +51,38 @@ pub fn unpremultiply(image: &Rgba32FImage) -> RgbaImage {
     })
 }
 
-/// Scales the cutout to fit and places it in the middle of a transparent canvas.
-pub fn center_on_canvas(cutout: &Rgba32FImage) -> Rgba32FImage {
+/// Scales the cutout to fit and places it in the middle of a transparent canvas,
+/// leaving `padding` sticker pixels free on every side.
+pub fn center_on_canvas(cutout: &Rgba32FImage, padding: u32) -> Rgba32FImage {
     let (width, height) = cutout.dimensions();
-    let scale = (STICKER_SIZE - 2 * PADDING) as f32 / width.max(height) as f32;
-    let new_width = (width as f32 * scale).round() as u32;
-    let new_height = (height as f32 * scale).round() as u32;
+    let available = CANVAS_SIZE - 2 * padding * DRAWING_SCALE;
+    let scale = available as f32 / width.max(height) as f32;
+    let new_width = ((width as f32 * scale).round() as u32).max(1);
+    let new_height = ((height as f32 * scale).round() as u32).max(1);
 
     let resized = imageops::resize(cutout, new_width, new_height, FilterType::Lanczos3);
-    let mut canvas = Rgba32FImage::new(STICKER_SIZE, STICKER_SIZE);
-    let x = (STICKER_SIZE - new_width) / 2;
-    let y = (STICKER_SIZE - new_height) / 2;
+    let mut canvas = Rgba32FImage::new(CANVAS_SIZE, CANVAS_SIZE);
+    let x = (CANVAS_SIZE - new_width) / 2;
+    let y = (CANVAS_SIZE - new_height) / 2;
     imageops::replace(&mut canvas, &resized, x.into(), y.into());
     canvas
+}
+
+/// Shrinks the drawing to the final sticker size: each pixel becomes the
+/// average of the block it came from.
+///
+/// `imageops::thumbnail` would do this, but its rounding is meant for integers
+/// and adds 0.5 to every decimal value.
+pub fn shrink_to_sticker(drawing: &Rgba32FImage) -> Rgba32FImage {
+    let block_size = (DRAWING_SCALE * DRAWING_SCALE) as f32;
+    let mut sticker = Rgba32FImage::new(STICKER_SIZE, STICKER_SIZE);
+    for (x, y, pixel) in drawing.enumerate_pixels() {
+        let target = sticker.get_pixel_mut(x / DRAWING_SCALE, y / DRAWING_SCALE);
+        for (sum, channel) in target.0.iter_mut().zip(pixel.0) {
+            *sum += channel / block_size;
+        }
+    }
+    sticker
 }
 
 #[cfg(test)]
@@ -93,7 +114,7 @@ mod tests {
                 Rgba([0, 255, 0, 0])
             }
         });
-        let sticker = unpremultiply(&center_on_canvas(&premultiply(&cutout)));
+        let sticker = unpremultiply(&center_on_canvas(&premultiply(&cutout), 32));
 
         assert!(sticker.pixels().all(|pixel| pixel[1] == 0));
     }

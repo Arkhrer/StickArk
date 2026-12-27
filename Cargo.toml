@@ -5,3 +5,7 @@ edition = "2024"
 
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+
+# Without this, image processing takes seconds while developing.
+[profile.dev]
+opt-level = 2
