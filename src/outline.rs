@@ -22,7 +22,7 @@ pub fn solid_shape(drawing: &Rgba32FImage) -> Mask {
 /// Inside the shape only the rim is painted; otherwise the line would darken
 /// the translucent parts of the image.
 pub fn line(solid: &Mask, width: f32) -> Grid<f32> {
-    let hollow = solid.map(|inside| !inside);
+    let hollow = solid.inverted();
     grow(solid, width).combine(&grow(&hollow, RIM), f32::min)
 }
 

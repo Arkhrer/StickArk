@@ -24,6 +24,11 @@ pub fn distance_to(shape: &Mask, limit: u32) -> Grid<f32> {
     })
 }
 
+/// Everything within `radius` pixels of the shape.
+pub fn near(shape: &Mask, radius: f32) -> Mask {
+    distance_to(shape, radius.ceil() as u32).map(|distance| distance <= radius)
+}
+
 /// Distance to the shape looking only up and down, within each column.
 fn vertical_distance(shape: &Mask) -> Grid<f32> {
     let (width, height) = shape.size();

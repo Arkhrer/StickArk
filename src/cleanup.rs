@@ -4,20 +4,27 @@
 
 use image::RgbaImage;
 
-use crate::distance::distance_to;
+use crate::distance::near;
 use crate::grid::{Grid, Mask};
 use crate::regions::{Neighbors, keep_regions};
+use crate::white_outline::find_white_outline;
 
 const CERTAIN: f32 = 0.6; // alpha from which a pixel surely belongs to the character
 const DOUBTFUL: f32 = 0.06; // average alpha that tells a doubtful area from a real hole
 const MIN_AREA: f32 = 0.01; // smaller pieces, relative to the whole, are leftovers
 
 /// Cleans the transparency of a cutout, or returns `None` if nothing is left.
-pub fn clean_cutout(cutout: &RgbaImage) -> Option<RgbaImage> {
-    let alpha = Grid::from_fn(cutout.width(), cutout.height(), |x, y| {
+///
+/// `remove_outline` also takes out a white outline that came with the image.
+pub fn clean_cutout(cutout: &RgbaImage, remove_outline: bool) -> Option<RgbaImage> {
+    let mut alpha = Grid::from_fn(cutout.width(), cutout.height(), |x, y| {
         cutout.get_pixel(x, y)[3] as f32 / 255.0
     });
-    let character = silhouette(&alpha);
+    let mut character = silhouette(&alpha);
+    if remove_outline && let Some(outline) = find_white_outline(cutout, &character) {
+        character = peel(&character, &outline);
+        alpha = alpha.combine(&near(&outline, 3.0), |a, near| if near { 0.0 } else { a });
+    }
     if !character.any() {
         return None;
     }
@@ -33,7 +40,6 @@ pub fn clean_cutout(cutout: &RgbaImage) -> Option<RgbaImage> {
 /// The character: what is certain, plus the inner areas left in doubt.
 fn silhouette(alpha: &Grid<f32>) -> Mask {
     let certain = keep_large(&alpha.map(|a| a >= CERTAIN));
-    let (width, height) = certain.size();
 
     // a hole between arm and body has almost no alpha; a doubtful area has some
     let holes = holes(&certain);
@@ -41,9 +47,7 @@ fn silhouette(alpha: &Grid<f32>) -> Mask {
         let sum: f32 = region.iter().map(|&(x, y)| alpha.get(x, y)).sum();
         sum / region.len() as f32 > DOUBTFUL
     });
-    Mask::from_fn(width, height, |x, y| {
-        certain.get(x, y) || doubtful.get(x, y)
-    })
+    certain.or(&doubtful)
 }
 
 /// Drops the pieces that are too small to be part of the character.
@@ -82,7 +86,7 @@ fn holes(shape: &Mask) -> Mask {
         }
     }
 
-    let empty = closed.map(|inside| !inside);
+    let empty = closed.inverted();
     let enclosed = keep_regions(&empty, Neighbors::Sides, |region| {
         !region
             .iter()
@@ -91,15 +95,23 @@ fn holes(shape: &Mask) -> Mask {
     Mask::from_fn(width, height, |x, y| enclosed.get(x + 1, y + 1))
 }
 
+/// The character without the outline, and without the crumbs left where they met.
+fn peel(character: &Mask, outline: &Mask) -> Mask {
+    let rest = character.without(outline);
+    // shrinking and growing back erases whatever is thinner than 4 pixels
+    let shrunk = near(&rest.inverted(), 2.0).inverted();
+    let opened = near(&shrunk, 2.0);
+    keep_large(&opened.to_opacity().blur(2.0).map(|opacity| opacity >= 0.5))
+}
+
 /// Solid inside, empty outside, and soft only at the very edge.
 fn refine(alpha: &Grid<f32>, character: &Mask) -> Grid<f32> {
     let soft = character.to_opacity().blur(1.2);
-    let near = distance_to(character, 4).map(|distance| distance <= 3.0);
-    let outside = character.map(|inside| !inside);
-    let deep = distance_to(&outside, 5).map(|distance| distance > 4.0);
+    let around = near(character, 3.0);
+    let deep = near(&character.inverted(), 4.0).inverted();
 
     let alpha = alpha
-        .combine(&near, |a, near| if near { a } else { 0.0 })
+        .combine(&around, |a, around| if around { a } else { 0.0 })
         .combine(&soft, f32::max)
         .combine(&deep, |a, deep| if deep { 1.0 } else { a });
 
@@ -133,7 +145,7 @@ mod tests {
     #[test]
     fn removes_loose_specks() {
         let dirty = cutout(|x, y| (x < 4 && y < 4).then_some(255));
-        let clean = clean_cutout(&dirty).unwrap();
+        let clean = clean_cutout(&dirty, false).unwrap();
 
         assert_eq!(clean.get_pixel(1, 1)[3], 0);
         assert_eq!(clean.get_pixel(50, 50)[3], 255);
@@ -146,7 +158,7 @@ mod tests {
             (60..70, 60..70) => Some(0),  // a real hole
             _ => None,
         });
-        let clean = clean_cutout(&dirty).unwrap();
+        let clean = clean_cutout(&dirty, false).unwrap();
 
         assert_eq!(clean.get_pixel(35, 35)[3], 255);
         assert_eq!(clean.get_pixel(65, 65)[3], 0);
@@ -154,6 +166,26 @@ mod tests {
 
     #[test]
     fn nothing_solid_leaves_nothing() {
-        assert!(clean_cutout(&RgbaImage::new(10, 10)).is_none());
+        assert!(clean_cutout(&RgbaImage::new(10, 10), true).is_none());
+    }
+
+    #[test]
+    fn peels_an_old_white_outline() {
+        let sticker = RgbaImage::from_fn(400, 400, |x, y| {
+            let within = |from, to| (from..to).contains(&x) && (from..to).contains(&y);
+            match (within(94, 306), within(80, 320)) {
+                (true, _) => Rgba([200, 30, 30, 255]),
+                (false, true) => Rgba([255; 4]),
+                (false, false) => Rgba([0; 4]),
+            }
+        });
+        let alpha_at = |remove, x| {
+            let clean = clean_cutout(&sticker, remove).unwrap();
+            clean.get_pixel(x, 200)[3]
+        };
+
+        assert_eq!(alpha_at(false, 87), 255); // the outline stays
+        assert_eq!(alpha_at(true, 87), 0); // the outline is gone
+        assert_eq!(alpha_at(true, 110), 255); // the character is not
     }
 }

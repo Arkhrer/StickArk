@@ -7,6 +7,7 @@ mod prepare;
 mod regions;
 mod shadow;
 mod sticker;
+mod white_outline;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -36,6 +37,9 @@ struct Args {
     /// Fix the specks, holes and rough edges left by background removal
     #[arg(long)]
     clean: bool,
+    /// With --clean, keep a white outline that came with the image
+    #[arg(long, requires = "clean")]
+    keep_outline: bool,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -48,7 +52,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut cutout = image::open(&args.input)?.into_rgba8();
     if args.clean {
-        cutout = clean_cutout(&cutout).ok_or("there is nothing solid in the image")?;
+        cutout = clean_cutout(&cutout, !args.keep_outline)
+            .ok_or("there is nothing solid in the image")?;
     }
     let sticker = make_sticker(&cutout, &style).ok_or("the image is completely transparent")?;
     sticker.save(&args.output)?;

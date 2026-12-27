@@ -94,6 +94,25 @@ impl Mask {
         self.values().any(|inside| inside)
     }
 
+    /// Inside both masks.
+    pub fn and(&self, other: &Mask) -> Mask {
+        self.combine(other, |a, b| a && b)
+    }
+
+    /// Inside at least one of the masks.
+    pub fn or(&self, other: &Mask) -> Mask {
+        self.combine(other, |a, b| a || b)
+    }
+
+    /// Inside this mask but not the other.
+    pub fn without(&self, other: &Mask) -> Mask {
+        self.combine(other, |a, b| a && !b)
+    }
+
+    pub fn inverted(&self) -> Mask {
+        self.map(|inside| !inside)
+    }
+
     /// 1 inside the mask and 0 outside, ready to be blurred.
     pub fn to_opacity(&self) -> Grid<f32> {
         self.map(|inside| if inside { 1.0 } else { 0.0 })
