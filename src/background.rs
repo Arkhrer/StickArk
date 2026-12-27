@@ -15,14 +15,14 @@ const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 /// Which model finds the subject of the image.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Method {
-    /// The three models vote; best result, but the slowest
-    Vote,
     /// Good and fast
     Ben3,
     /// The most careful with fine details
     Birefnet,
     /// Made for anime
     Isnet,
+    /// The three vote; best result, but the slowest and the largest download
+    Vote,
 }
 
 /// A model that separates the subject, and how to talk to it.

@@ -49,7 +49,7 @@ struct Args {
     #[arg(long)]
     keep_background: bool,
     /// How to find the subject when removing the background
-    #[arg(long, value_enum, default_value_t = Method::Vote)]
+    #[arg(long, value_enum, default_value_t = Method::Ben3)]
     method: Method,
     /// Remove grain and JPEG artifacts
     #[arg(long)]
