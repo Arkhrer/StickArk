@@ -30,20 +30,25 @@ pub fn near(shape: &Mask, radius: f32) -> Mask {
 }
 
 /// Distance to the shape looking only up and down, within each column.
+///
+/// All columns advance together, one row at a time. Going down one column and
+/// then the next would jump around in memory, which is much slower.
 fn vertical_distance(shape: &Mask) -> Grid<f32> {
     let (width, height) = shape.size();
     let mut result = shape.map(|_| f32::INFINITY);
 
-    for x in 0..width {
-        let mut steps = f32::INFINITY;
-        for y in 0..height {
-            steps = if shape.get(x, y) { 0.0 } else { steps + 1.0 };
-            result.set(x, y, steps);
+    let mut steps = vec![f32::INFINITY; width as usize];
+    for y in 0..height {
+        for (x, steps) in (0..width).zip(&mut steps) {
+            *steps = if shape.get(x, y) { 0.0 } else { *steps + 1.0 };
+            result.set(x, y, *steps);
         }
-        // the way back finds what is closer from below
-        for y in (0..height).rev() {
-            steps = result.get(x, y).min(steps + 1.0);
-            result.set(x, y, steps);
+    }
+    // the way back finds what is closer from below
+    for y in (0..height).rev() {
+        for (x, steps) in (0..width).zip(&mut steps) {
+            *steps = result.get(x, y).min(*steps + 1.0);
+            result.set(x, y, *steps);
         }
     }
     result

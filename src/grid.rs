@@ -1,6 +1,7 @@
 //! A rectangle of values, one per pixel: a mask, a distance, an opacity.
 
 use image::{ImageBuffer, Luma, imageops};
+use rayon::prelude::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid<T> {
@@ -12,22 +13,23 @@ pub struct Grid<T> {
 /// `true` where the pixel belongs to some shape.
 pub type Mask = Grid<bool>;
 
-impl<T: Copy> Grid<T> {
-    /// Asks `value` for the content of each pixel.
-    pub fn from_fn(width: u32, height: u32, value: impl Fn(u32, u32) -> T) -> Self {
-        let mut cells = Vec::with_capacity(width as usize * height as usize);
-        for y in 0..height {
-            for x in 0..width {
-                cells.push(value(x, y));
-            }
-        }
+impl<T: Send> Grid<T> {
+    /// Asks `value` for the content of each pixel, using every processor core.
+    pub fn from_fn(width: u32, height: u32, value: impl Fn(u32, u32) -> T + Sync) -> Self {
+        let value = &value;
+        let cells = (0..height)
+            .into_par_iter()
+            .flat_map_iter(|y| (0..width).map(move |x| value(x, y)))
+            .collect();
         Self {
             width,
             height,
             cells,
         }
     }
+}
 
+impl<T: Copy> Grid<T> {
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
