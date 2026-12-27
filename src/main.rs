@@ -1,6 +1,7 @@
 mod background;
 mod cleanup;
 mod distance;
+mod edge_colors;
 mod engine;
 mod fringes;
 mod grid;
@@ -20,6 +21,7 @@ use clap::Parser;
 
 use background::{is_cutout, remove_background};
 use cleanup::clean_cutout;
+use edge_colors::recover_edge_colors;
 use engine::{Engine, Processor};
 use fringes::clean_fringes;
 use sticker::{Style, make_sticker};
@@ -87,6 +89,9 @@ fn main() -> Result<()> {
     if has_background || args.clean {
         image = clean_cutout(&image, !args.keep_outline)
             .context("there is nothing solid in the image")?;
+    }
+    if has_background {
+        image = recover_edge_colors(&image);
     }
     let sticker = make_sticker(&image, &style).context("the image is completely transparent")?;
     sticker
