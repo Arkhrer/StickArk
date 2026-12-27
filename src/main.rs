@@ -8,8 +8,10 @@ mod grid;
 mod models;
 mod outline;
 mod paint;
+mod picture;
 mod prepare;
 mod regions;
+mod restore;
 mod shadow;
 mod sticker;
 mod white_outline;
@@ -19,11 +21,11 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use background::{Method, is_cutout, remove_background};
+use background::Method;
 use cleanup::clean_cutout;
-use edge_colors::recover_edge_colors;
 use engine::{Engine, Processor};
 use fringes::clean_fringes;
+use picture::{Treatment, is_cutout, treat};
 use sticker::{Style, make_sticker};
 
 /// Turns an image into a sticker.
@@ -49,7 +51,13 @@ struct Args {
     /// How to find the subject when removing the background
     #[arg(long, value_enum, default_value_t = Method::Vote)]
     method: Method,
-    /// Remove the background without using the graphics card
+    /// Remove grain and JPEG artifacts
+    #[arg(long)]
+    denoise: bool,
+    /// Do not use AI to enlarge small images
+    #[arg(long)]
+    no_enlarge: bool,
+    /// Run the AI models without the graphics card
     #[arg(long)]
     cpu: bool,
     /// Fix the specks, holes and rough edges of an image already cut out by
@@ -75,26 +83,28 @@ fn main() -> Result<()> {
     let mut image = image::open(&args.input)
         .with_context(|| format!("could not open {}", args.input.display()))?
         .into_rgba8();
-    if args.clean_colors {
-        image = clean_fringes(&image);
-    }
-    let has_background = !args.keep_background && !is_cutout(&image);
-    if has_background {
+    if is_cutout(&image) {
+        if args.clean_colors {
+            image = clean_fringes(&image);
+        }
+        if args.clean {
+            image = clean_cutout(&image, !args.keep_outline)
+                .context("there is nothing solid in the image")?;
+        }
+    } else {
+        let treatment = Treatment {
+            method: (!args.keep_background).then_some(args.method),
+            reduce_noise: args.denoise,
+            enlarge: !args.no_enlarge,
+            clean_colors: args.clean_colors,
+            keep_outline: args.keep_outline,
+        };
         let processor = if args.cpu {
             Processor::Cpu
         } else {
             Processor::GraphicsCard
         };
-        image = Engine::start(processor)
-            .and_then(|mut engine| remove_background(&mut engine, &image, args.method))
-            .context("could not remove the background")?;
-    }
-    if has_background || args.clean {
-        image = clean_cutout(&image, !args.keep_outline)
-            .context("there is nothing solid in the image")?;
-    }
-    if has_background {
-        image = recover_edge_colors(&image);
+        image = treat(&mut Engine::start(processor)?, image, &treatment)?;
     }
     let sticker = make_sticker(&image, &style).context("the image is completely transparent")?;
     sticker

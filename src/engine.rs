@@ -12,6 +12,10 @@ use ort::value::TensorRef;
 
 use crate::models::Model;
 
+/// What the models that accept any size call their two sides.
+const HEIGHT: &str = "alt";
+const WIDTH: &str = "larg";
+
 /// Where the calculations are done.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Processor {
@@ -41,18 +45,24 @@ impl Engine {
         })
     }
 
-    /// Runs a model that takes one input and returns its first output.
+    /// Runs a model once for each input and returns the first output of each.
+    /// `shape` is the size of every input: images, channels, height, width.
     ///
     /// If the graphics card fails, the CPU takes over from then on.
-    pub fn run(&mut self, model: &Model, shape: [usize; 4], input: &[f32]) -> Result<Vec<f32>> {
+    pub fn run(
+        &mut self,
+        model: &Model,
+        shape: [usize; 4],
+        inputs: &[Vec<f32>],
+    ) -> Result<Vec<Vec<f32>>> {
         let path = model.path()?;
-        let result = run_on(self.processor, &self.environment, &path, shape, input);
+        let result = run_on(self.processor, &self.environment, &path, shape, inputs);
         match result {
             Err(error) if self.processor == Processor::GraphicsCard => {
                 eprintln!("The graphics card could not run the model: {error}");
                 eprintln!("Using the CPU instead, which is slower.");
                 self.processor = Processor::Cpu;
-                self.run(model, shape, input)
+                self.run(model, shape, inputs)
             }
             result => Ok(result?),
         }
@@ -64,18 +74,28 @@ fn run_on(
     environment: &Environment,
     model: &Path,
     shape: [usize; 4],
-    input: &[f32],
-) -> ort::Result<Vec<f32>> {
-    let mut builder = Session::builder(environment)?;
+    inputs: &[Vec<f32>],
+) -> ort::Result<Vec<Vec<f32>>> {
+    // models that accept any size are faster when told which one to expect
+    let [_, _, height, width] = shape.map(|side| side as i64);
+    let mut builder = Session::builder(environment)?
+        .with_dimension_override(HEIGHT, height)?
+        .with_dimension_override(WIDTH, width)?;
     if processor == Processor::GraphicsCard {
         let card = WebGPU::default().build().error_on_failure();
         builder = builder.with_execution_providers([card])?;
     }
     // the session, and the memory it takes on the card, is gone when this ends
     let mut session = builder.commit_from_file(model)?;
-    let outputs = session.run(ort::inputs![TensorRef::from_array_view((shape, input))?])?;
-    let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
-    Ok(values.to_vec())
+    inputs
+        .iter()
+        .map(|input| {
+            let input = TensorRef::from_array_view((shape, input.as_slice()))?;
+            let outputs = session.run(ort::inputs![input])?;
+            let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
+            Ok(values.to_vec())
+        })
+        .collect()
 }
 
 /// Many systems without a graphics card have a Vulkan driver that imitates

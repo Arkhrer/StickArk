@@ -41,6 +41,20 @@ pub const ISNET: Model = Model {
     sha256: "f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99",
 };
 
+/// Removes noise and JPEG artifacts. By Kai Zhang et al.
+pub const SCUNET: Model = Model {
+    file_name: "scunet-color-real-psnr.onnx",
+    url: "https://github.com/Arkhrer/StickArk/releases/download/models-1/scunet-color-real-psnr.onnx",
+    sha256: "9a671d72f54d85afe5688169777f371e0ca609b9c9c669a767073581e3b37891",
+};
+
+/// Makes an image four times larger. By Xintao Wang et al.
+pub const REAL_ESRGAN: Model = Model {
+    file_name: "realesr-general-x4v3.onnx",
+    url: "https://github.com/Arkhrer/StickArk/releases/download/models-1/realesr-general-x4v3.onnx",
+    sha256: "a7ab0d74f1cb8dbc3db8d7a8255d9411a95194b22ef93af3f4e6c49fcf94eed9",
+};
+
 impl Model {
     /// Where the model is on disk, after downloading it if needed.
     pub fn path(&self) -> Result<PathBuf> {

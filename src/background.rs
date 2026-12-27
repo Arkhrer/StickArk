@@ -1,17 +1,14 @@
-//! Removes the background of an image with an AI model.
+//! Finds the subject of an image with AI models.
 
 use anyhow::Result;
 use clap::ValueEnum;
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, GrayImage, Luma, RgbImage, RgbaImage};
+use image::{GrayImage, Luma, RgbImage};
 
 use crate::engine::Engine;
 use crate::models::{self, Model};
 
 const MODEL_SIZE: u32 = 1024; // the model only takes squares of this size
-/// The measures used by the cleanup assume an image between these sizes.
-const WORKING_SIZES: std::ops::RangeInclusive<u32> = 1024..=1536;
-
 /// The average of each color channel in the images the models were trained with.
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 
@@ -72,49 +69,22 @@ impl Method {
     }
 }
 
-/// Whether the image already comes without a background.
-pub fn is_cutout(image: &RgbaImage) -> bool {
-    let transparent = image.pixels().filter(|pixel| pixel[3] < 16).count();
-    transparent * 50 > image.pixels().len() // more than 2%
-}
-
-/// Finds the subject of the image and makes the rest transparent.
-pub fn remove_background(
-    engine: &mut Engine,
-    image: &RgbaImage,
-    method: Method,
-) -> Result<RgbaImage> {
-    let image = to_working_size(DynamicImage::from(image.clone()).into_rgb8());
+/// A mask of the same size as the image: white on the subject.
+pub fn find_subject(engine: &mut Engine, image: &RgbImage, method: Method) -> Result<GrayImage> {
     let masks = method
         .networks()
         .iter()
-        .map(|network| find_subject(engine, &image, network))
+        .map(|network| ask(engine, image, network))
         .collect::<Result<Vec<_>>>()?;
-    let mask = majority(&masks);
-
-    let mut cutout = DynamicImage::from(image).into_rgba8();
-    for (pixel, mask) in cutout.pixels_mut().zip(mask.pixels()) {
-        pixel[3] = mask[0];
-    }
-    Ok(cutout)
+    Ok(majority(&masks))
 }
 
-fn to_working_size(image: RgbImage) -> RgbImage {
-    let (width, height) = image.dimensions();
-    let longest = width.max(height);
-    let target = longest.clamp(*WORKING_SIZES.start(), *WORKING_SIZES.end());
-    if target == longest {
-        return image;
-    }
-    let resize = |side: u32| ((side * target) as f32 / longest as f32).round().max(1.0) as u32;
-    imageops::resize(&image, resize(width), resize(height), FilterType::Lanczos3)
-}
-
-/// A mask of the same size as the image: white on the subject.
-fn find_subject(engine: &mut Engine, image: &RgbImage, network: &Network) -> Result<GrayImage> {
+/// The mask of a single model.
+fn ask(engine: &mut Engine, image: &RgbImage, network: &Network) -> Result<GrayImage> {
     let side = MODEL_SIZE as usize;
     let input = to_model_input(image, network.spread);
-    let mut output = engine.run(network.model, [1, 3, side, side], &input)?;
+    let outputs = engine.run(network.model, [1, 3, side, side], &[input])?;
+    let mut output = outputs.into_iter().next().unwrap_or_default();
     (network.to_opacity)(&mut output);
 
     let mask = GrayImage::from_fn(MODEL_SIZE, MODEL_SIZE, |x, y| {
@@ -163,28 +133,6 @@ fn to_model_input(image: &RgbImage, spread: [f32; 3]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
-
-    #[test]
-    fn recognizes_a_cutout() {
-        let photo = RgbaImage::from_pixel(100, 100, Rgba([10, 20, 30, 255]));
-        let mut cutout = photo.clone();
-        for y in 0..100 {
-            (0..10).for_each(|x| cutout.put_pixel(x, y, Rgba([0; 4])));
-        }
-
-        assert!(!is_cutout(&photo));
-        assert!(is_cutout(&cutout));
-    }
-
-    #[test]
-    fn working_size_keeps_the_proportion() {
-        let size = |width, height| to_working_size(RgbImage::new(width, height)).dimensions();
-
-        assert_eq!(size(512, 256), (1024, 512)); // too small
-        assert_eq!(size(1200, 900), (1200, 900)); // just right
-        assert_eq!(size(3072, 1536), (1536, 768)); // too large
-    }
 
     #[test]
     fn model_input_is_split_by_channel() {
