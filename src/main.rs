@@ -1,6 +1,7 @@
 mod background;
 mod cleanup;
 mod distance;
+mod engine;
 mod fringes;
 mod grid;
 mod models;
@@ -19,6 +20,7 @@ use clap::Parser;
 
 use background::{is_cutout, remove_background};
 use cleanup::clean_cutout;
+use engine::{Engine, Processor};
 use fringes::clean_fringes;
 use sticker::{Style, make_sticker};
 
@@ -42,6 +44,9 @@ struct Args {
     /// Leave the background of the image alone
     #[arg(long)]
     keep_background: bool,
+    /// Remove the background without using the graphics card
+    #[arg(long)]
+    cpu: bool,
     /// Fix the specks, holes and rough edges of an image already cut out by
     /// another program (always done when the background is removed here)
     #[arg(long)]
@@ -70,7 +75,14 @@ fn main() -> Result<()> {
     }
     let has_background = !args.keep_background && !is_cutout(&image);
     if has_background {
-        image = remove_background(&image).context("could not remove the background")?;
+        let processor = if args.cpu {
+            Processor::Cpu
+        } else {
+            Processor::GraphicsCard
+        };
+        image = Engine::start(processor)
+            .and_then(|mut engine| remove_background(&mut engine, &image))
+            .context("could not remove the background")?;
     }
     if has_background || args.clean {
         image = clean_cutout(&image, !args.keep_outline)

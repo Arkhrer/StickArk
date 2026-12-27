@@ -3,10 +3,9 @@
 use anyhow::Result;
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, GrayImage, Luma, RgbImage, RgbaImage};
-use ort::session::Session;
-use ort::value::Tensor;
 
-use crate::models;
+use crate::engine::Engine;
+use crate::models::BEN3;
 
 const MODEL_SIZE: u32 = 1024; // the model only takes squares of this size
 /// The measures used by the cleanup assume an image between these sizes.
@@ -24,9 +23,9 @@ pub fn is_cutout(image: &RgbaImage) -> bool {
 }
 
 /// Finds the subject of the image and makes the rest transparent.
-pub fn remove_background(image: &RgbaImage) -> Result<RgbaImage> {
+pub fn remove_background(engine: &mut Engine, image: &RgbaImage) -> Result<RgbaImage> {
     let image = to_working_size(DynamicImage::from(image.clone()).into_rgb8());
-    let mask = find_subject(&image)?;
+    let mask = find_subject(engine, &image)?;
 
     let mut cutout = DynamicImage::from(image).into_rgba8();
     for (pixel, mask) in cutout.pixels_mut().zip(mask.pixels()) {
@@ -47,17 +46,12 @@ fn to_working_size(image: RgbImage) -> RgbImage {
 }
 
 /// A mask of the same size as the image: white on the subject.
-fn find_subject(image: &RgbImage) -> Result<GrayImage> {
-    let environment = ort::init().with_telemetry(false).build()?;
-    let mut session = Session::builder(&environment)?.commit_from_file(models::BEN3.path()?)?;
-
+fn find_subject(engine: &mut Engine, image: &RgbImage) -> Result<GrayImage> {
     let side = MODEL_SIZE as usize;
-    let input = Tensor::from_array(([1, 3, side, side], to_model_input(image)))?;
-    let outputs = session.run(ort::inputs![input])?;
-    let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
+    let output = engine.run(&BEN3, [1, 3, side, side], &to_model_input(image))?;
 
     let mask = GrayImage::from_fn(MODEL_SIZE, MODEL_SIZE, |x, y| {
-        let value = values[y as usize * side + x as usize];
+        let value = output[y as usize * side + x as usize];
         Luma([(value.clamp(0.0, 1.0) * 255.0) as u8])
     });
     let (width, height) = image.dimensions();
