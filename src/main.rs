@@ -14,12 +14,15 @@ mod regions;
 mod restore;
 mod shadow;
 mod sticker;
+mod webp;
 mod white_outline;
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use image::RgbaImage;
 
 use background::Method;
 use cleanup::clean_cutout;
@@ -27,6 +30,10 @@ use engine::{Engine, Processor};
 use fringes::clean_fringes;
 use picture::{Treatment, is_cutout, treat};
 use sticker::{Style, make_sticker};
+use webp::encode_within;
+
+/// WhatsApp refuses stickers larger than this, in bytes.
+const MAX_STICKER_BYTES: usize = 100_000;
 
 /// Turns an image into a sticker.
 #[derive(Parser)]
@@ -107,10 +114,24 @@ fn main() -> Result<()> {
         image = treat(&mut Engine::start(processor)?, image, &treatment)?;
     }
     let sticker = make_sticker(&image, &style).context("the image is completely transparent")?;
-    sticker
-        .save(&args.output)
+    save(&sticker, &args.output)
         .with_context(|| format!("could not save {}", args.output.display()))?;
 
     println!("Saved to {}", args.output.display());
+    Ok(())
+}
+
+/// WebP files are made to fit in WhatsApp; the other formats keep everything.
+fn save(sticker: &RgbaImage, path: &Path) -> Result<()> {
+    if path
+        .extension()
+        .is_some_and(|extension| extension == "webp")
+    {
+        let file =
+            encode_within(sticker, MAX_STICKER_BYTES).context("it does not fit in 100 KB")?;
+        fs::write(path, file)?;
+    } else {
+        sticker.save(path)?;
+    }
     Ok(())
 }
