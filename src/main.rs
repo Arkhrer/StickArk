@@ -10,9 +10,9 @@ mod shadow;
 mod sticker;
 mod white_outline;
 
-use std::error::Error;
 use std::path::PathBuf;
 
+use anyhow::{Context, Result};
 use clap::Parser;
 
 use cleanup::clean_cutout;
@@ -47,7 +47,7 @@ struct Args {
     clean_colors: bool,
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> Result<()> {
     let args = Args::parse();
     let style = Style {
         line: args.line,
@@ -55,16 +55,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         shadow: !args.no_shadow,
     };
 
-    let mut cutout = image::open(&args.input)?.into_rgba8();
+    let mut cutout = image::open(&args.input)
+        .with_context(|| format!("could not open {}", args.input.display()))?
+        .into_rgba8();
     if args.clean_colors {
         cutout = clean_fringes(&cutout);
     }
     if args.clean {
         cutout = clean_cutout(&cutout, !args.keep_outline)
-            .ok_or("there is nothing solid in the image")?;
+            .context("there is nothing solid in the image")?;
     }
-    let sticker = make_sticker(&cutout, &style).ok_or("the image is completely transparent")?;
-    sticker.save(&args.output)?;
+    let sticker = make_sticker(&cutout, &style).context("the image is completely transparent")?;
+    sticker
+        .save(&args.output)
+        .with_context(|| format!("could not save {}", args.output.display()))?;
 
     println!("Saved to {}", args.output.display());
     Ok(())
