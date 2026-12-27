@@ -38,13 +38,14 @@ use sticker::{Style, make_sticker};
 /// With one image, saves one sticker. To make a pack for the phone, give
 /// several images and an output that ends in .wastickers.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, override_usage = "stickark [OPTIONS] <IMAGE>... <OUTPUT>")]
 struct Args {
-    /// Images to use; their background is removed unless already transparent
+    /// Images to use and, last, where to save: .webp or .png for a sticker,
+    /// .wastickers for a pack. The background of the images is removed unless
+    /// already transparent
+    // a single list, because clap only accepts options in the middle this way
     #[arg(required = true)]
-    inputs: Vec<PathBuf>,
-    /// Where to save: .webp or .png for a sticker, .wastickers for a pack
-    output: PathBuf,
+    files: Vec<PathBuf>,
     /// Name of the pack [default: the name of the output file]
     #[arg(long)]
     title: Option<String>,
@@ -89,49 +90,48 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    match extension(&args.output).as_str() {
-        "wastickers" => save_pack(&args),
-        "webp" | "png" => save_sticker(&args),
+    let Some((output, inputs @ [_, ..])) = args.files.split_last() else {
+        bail!("give at least one image and, last, where to save");
+    };
+    match extension(output).as_str() {
+        "wastickers" => save_pack(&args, inputs, output),
+        "webp" | "png" => save_sticker(&args, inputs, output),
         _ => bail!("the output must end in .webp, .png or .wastickers"),
     }?;
-    println!("Saved to {}", args.output.display());
+    println!("Saved to {}", output.display());
     Ok(())
 }
 
-fn save_sticker(args: &Args) -> Result<()> {
-    let [_] = args.inputs.as_slice() else {
+fn save_sticker(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
+    let [_] = inputs else {
         bail!("several images only fit in a pack; use an output that ends in .wastickers");
     };
-    let sticker = create_stickers(args)?.remove(0);
-    let result = if extension(&args.output) == "webp" {
-        encode_sticker(&sticker).and_then(|file| Ok(fs::write(&args.output, file)?))
+    let sticker = create_stickers(args, inputs)?.remove(0);
+    let result = if extension(output) == "webp" {
+        encode_sticker(&sticker).and_then(|file| Ok(fs::write(output, file)?))
     } else {
-        sticker.save(&args.output).map_err(Into::into)
+        sticker.save(output).map_err(Into::into)
     };
-    result.with_context(|| format!("could not save {}", args.output.display()))
+    result.with_context(|| format!("could not save {}", output.display()))
 }
 
-fn save_pack(args: &Args) -> Result<()> {
-    let file_name = args
-        .output
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy();
+fn save_pack(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
+    let file_name = output.file_stem().unwrap_or_default().to_string_lossy();
     let title = args.title.as_deref().unwrap_or(&file_name);
     let author = args.author.as_deref().context("a pack needs --author")?;
-    let info = PackInfo::new(title, author, args.inputs.len())?;
+    let info = PackInfo::new(title, author, inputs.len())?;
 
-    let stickers = create_stickers(args)?;
-    File::create(&args.output)
+    let stickers = create_stickers(args, inputs)?;
+    File::create(output)
         .map_err(Into::into)
         .and_then(|file| write_pack(file, &info, &stickers))
-        .with_context(|| format!("could not save {}", args.output.display()))
+        .with_context(|| format!("could not save {}", output.display()))
 }
 
 /// Makes one sticker from each input, in the same order.
-fn create_stickers(args: &Args) -> Result<Vec<RgbaImage>> {
+fn create_stickers(args: &Args, inputs: &[PathBuf]) -> Result<Vec<RgbaImage>> {
     let mut images = Vec::new();
-    for input in &args.inputs {
+    for input in inputs {
         let image =
             image::open(input).with_context(|| format!("could not open {}", input.display()))?;
         images.push(image.into_rgba8());
@@ -147,7 +147,7 @@ fn create_stickers(args: &Args) -> Result<Vec<RgbaImage>> {
     };
     images
         .iter()
-        .zip(&args.inputs)
+        .zip(inputs)
         .zip(has_background)
         .map(|((image, input), had_background)| {
             let cutout = finish(args, image, had_background)
@@ -227,4 +227,18 @@ fn show_progress(task: &str, done: usize, total: usize) {
 fn extension(path: &Path) -> String {
     let extension = path.extension().unwrap_or_default();
     extension.to_string_lossy().to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_can_go_anywhere() {
+        let text = "stickark --line 3 one.png --outline 8 two.png pack.wastickers --cpu";
+        let args = Args::parse_from(text.split(' '));
+
+        assert_eq!(args.files.len(), 3);
+        assert_eq!((args.line, args.outline, args.cpu), (3, 8, true));
+    }
 }
