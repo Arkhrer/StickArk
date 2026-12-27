@@ -1,7 +1,9 @@
+mod background;
 mod cleanup;
 mod distance;
 mod fringes;
 mod grid;
+mod models;
 mod outline;
 mod paint;
 mod prepare;
@@ -15,15 +17,16 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::Parser;
 
+use background::{is_cutout, remove_background};
 use cleanup::clean_cutout;
 use fringes::clean_fringes;
 use sticker::{Style, make_sticker};
 
-/// Turns a cutout image into a sticker.
+/// Turns an image into a sticker.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// Image with a transparent background
+    /// Image to use; its background is removed unless it is already transparent
     input: PathBuf,
     /// Where to save the sticker (.webp or .png)
     output: PathBuf,
@@ -36,11 +39,15 @@ struct Args {
     /// Leave out the soft shadow
     #[arg(long)]
     no_shadow: bool,
-    /// Fix the specks, holes and rough edges left by background removal
+    /// Leave the background of the image alone
+    #[arg(long)]
+    keep_background: bool,
+    /// Fix the specks, holes and rough edges of an image already cut out by
+    /// another program (always done when the background is removed here)
     #[arg(long)]
     clean: bool,
-    /// With --clean, keep a white outline that came with the image
-    #[arg(long, requires = "clean")]
+    /// Keep a white outline that came with the image
+    #[arg(long)]
     keep_outline: bool,
     /// Remove the colored fringes that JPEG and video leave around lines
     #[arg(long)]
@@ -55,17 +62,21 @@ fn main() -> Result<()> {
         shadow: !args.no_shadow,
     };
 
-    let mut cutout = image::open(&args.input)
+    let mut image = image::open(&args.input)
         .with_context(|| format!("could not open {}", args.input.display()))?
         .into_rgba8();
     if args.clean_colors {
-        cutout = clean_fringes(&cutout);
+        image = clean_fringes(&image);
     }
-    if args.clean {
-        cutout = clean_cutout(&cutout, !args.keep_outline)
+    let has_background = !args.keep_background && !is_cutout(&image);
+    if has_background {
+        image = remove_background(&image).context("could not remove the background")?;
+    }
+    if has_background || args.clean {
+        image = clean_cutout(&image, !args.keep_outline)
             .context("there is nothing solid in the image")?;
     }
-    let sticker = make_sticker(&cutout, &style).context("the image is completely transparent")?;
+    let sticker = make_sticker(&image, &style).context("the image is completely transparent")?;
     sticker
         .save(&args.output)
         .with_context(|| format!("could not save {}", args.output.display()))?;
