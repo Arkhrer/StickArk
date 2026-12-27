@@ -16,7 +16,7 @@ use crate::picture::{FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, 
 use crate::prepare::{content_bounds, join_bounds};
 use crate::steady::steady;
 use crate::sticker::{Style, draw, make_sticker};
-use crate::timing::{Shot, cut, resample};
+use crate::timing::{Shot, cut, find_loop, resample};
 
 /// WhatsApp refuses animations longer than this, in milliseconds,
 const MAX_LENGTH: u32 = 10_000;
@@ -42,6 +42,9 @@ pub struct Timing {
     pub start: u32,
     /// `None` goes to the end.
     pub end: Option<u32>,
+    /// Look for the shortest part that repeats without a jump. Always done if
+    /// the chosen part is too long.
+    pub find_loop: bool,
     /// The most frames per second.
     pub rate: f64,
 }
@@ -236,11 +239,23 @@ impl Maker {
     fn choose_shots(&self, film: &Film) -> Result<Vec<Shot>> {
         let timing = &self.options.timing;
         let end = timing.end.unwrap_or(u32::MAX).min(film.length());
-        ensure!(
-            end.saturating_sub(timing.start) <= MAX_LENGTH,
-            "WhatsApp accepts at most 10 seconds; choose a part with --start and --end"
-        );
-        let shots = resample(&cut(&film.durations(), timing.start, end), timing.rate);
+        let mut shots = cut(&film.durations(), timing.start, end);
+        if timing.find_loop || end.saturating_sub(timing.start) > MAX_LENGTH {
+            let samples: Vec<_> = shots
+                .iter()
+                .map(|shot| &film.frames[shot.frame].sample)
+                .collect();
+            let durations: Vec<u32> = shots.iter().map(|shot| shot.duration).collect();
+            let (loop_start, loop_end) = find_loop(&samples, &durations, MAX_LENGTH);
+            let (start, end) = (timing.start + loop_start, timing.start + loop_end);
+            eprintln!(
+                "Using from {:.2} s to {:.2} s",
+                start as f64 / 1000.0,
+                end as f64 / 1000.0
+            );
+            shots = cut(&film.durations(), start, end);
+        }
+        let shots = resample(&shots, timing.rate);
         ensure!(shots.len() > 1, "the chosen part has a single frame");
         Ok(shots)
     }

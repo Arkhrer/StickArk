@@ -21,7 +21,7 @@ pub struct Frame {
     pub image: RgbaImage,
     pub duration: u32,
     /// A tiny version, to compare frames quickly.
-    sample: RgbImage,
+    pub sample: RgbImage,
 }
 
 pub struct Film {

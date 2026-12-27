@@ -61,6 +61,10 @@ struct Args {
     /// Where to stop in an animation, in seconds [default: the end]
     #[arg(long, value_parser = seconds)]
     end: Option<f64>,
+    /// Use the shortest part of an animation that repeats without a jump
+    /// (always done if it is longer than the 10 seconds WhatsApp accepts)
+    #[arg(long = "loop")]
+    find_loop: bool,
     /// The most frames per second in an animation
     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(2..=50))]
     fps: u32,
@@ -173,6 +177,7 @@ fn options(args: &Args) -> Options {
         timing: Timing {
             start: milliseconds(args.start),
             end: args.end.map(milliseconds),
+            find_loop: args.find_loop,
             rate: args.fps.into(),
         },
     }
