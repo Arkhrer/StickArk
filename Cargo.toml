@@ -13,6 +13,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 rayon = "1.12.0"
 sha2 = "0.11.3"
 ureq = { version = "3.6.1", features = ["platform-verifier"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 # Without this, image processing takes seconds while developing.
 [profile.dev]

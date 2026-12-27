@@ -1,0 +1,147 @@
+//! Puts stickers together in a `.wastickers` file, which sticker apps on the
+//! phone can add to WhatsApp.
+//!
+//! It is a ZIP file with the title, the author, an icon and the stickers.
+
+use std::io::{Cursor, Seek, Write};
+use std::ops::RangeInclusive;
+
+use anyhow::{Context, Result, ensure};
+use image::imageops::{self, FilterType};
+use image::{ImageFormat, RgbaImage};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+use crate::webp::encode_within;
+
+/// WhatsApp only accepts packs with this many stickers.
+const PACK_SIZE: RangeInclusive<usize> = 3..=30;
+/// WhatsApp refuses files larger than these, in bytes.
+const MAX_STICKER_BYTES: usize = 100_000;
+const MAX_ICON_BYTES: usize = 50_000;
+const ICON_SIZE: u32 = 96;
+
+/// What appears on the phone about a pack.
+pub struct PackInfo {
+    title: String,
+    author: String,
+}
+
+impl PackInfo {
+    /// Checks everything that can go wrong before any slow work starts.
+    pub fn new(title: &str, author: &str, stickers: usize) -> Result<Self> {
+        let (title, author) = (title.trim(), author.trim());
+        ensure!(!title.is_empty(), "the pack needs a title");
+        ensure!(!author.is_empty(), "the pack needs an author");
+        ensure!(
+            PACK_SIZE.contains(&stickers),
+            "a pack takes from {} to {} stickers, not {stickers}",
+            PACK_SIZE.start(),
+            PACK_SIZE.end(),
+        );
+        Ok(Self {
+            title: title.to_string(),
+            author: author.to_string(),
+        })
+    }
+}
+
+/// Encodes a sticker as WhatsApp accepts it.
+pub fn encode_sticker(sticker: &RgbaImage) -> Result<Vec<u8>> {
+    encode_within(sticker, MAX_STICKER_BYTES).context("the sticker does not fit in 100 KB")
+}
+
+/// Writes the pack. The first sticker becomes its icon.
+pub fn write_pack(
+    destination: impl Write + Seek,
+    info: &PackInfo,
+    stickers: &[RgbaImage],
+) -> Result<()> {
+    let cover = stickers.first().context("the pack is empty")?;
+    let icon = encode_icon(cover)?;
+
+    let mut zip = ZipWriter::new(destination);
+    let mut add = |name: &str, content: &[u8]| -> Result<()> {
+        zip.start_file(name, SimpleFileOptions::default())?;
+        zip.write_all(content)?;
+        Ok(())
+    };
+    add("title.txt", info.title.as_bytes())?;
+    add("author.txt", info.author.as_bytes())?;
+    add("cover.png", &icon)?;
+    for (number, sticker) in (1..).zip(stickers) {
+        let file = encode_sticker(sticker).with_context(|| format!("sticker {number}"))?;
+        add(&format!("{number:02}.webp"), &file)?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+fn encode_icon(sticker: &RgbaImage) -> Result<Vec<u8>> {
+    let icon = imageops::resize(sticker, ICON_SIZE, ICON_SIZE, FilterType::Lanczos3);
+    let mut file = Vec::new();
+    icon.write_to(&mut Cursor::new(&mut file), ImageFormat::Png)?;
+    ensure!(
+        file.len() <= MAX_ICON_BYTES,
+        "the icon does not fit in 50 KB"
+    );
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::*;
+    use image::Rgba;
+    use zip::ZipArchive;
+
+    #[test]
+    fn pack_has_everything_the_apps_expect() {
+        let sticker = |red| RgbaImage::from_pixel(512, 512, Rgba([red, 60, 60, 255]));
+        let info = PackInfo::new(" Oguri ", "Ark", 3).unwrap();
+        let mut file = Cursor::new(Vec::new());
+        write_pack(&mut file, &info, &[sticker(10), sticker(20), sticker(30)]).unwrap();
+
+        let mut zip = ZipArchive::new(file).unwrap();
+        let names: Vec<String> = zip
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "title.txt",
+                "author.txt",
+                "cover.png",
+                "01.webp",
+                "02.webp",
+                "03.webp"
+            ]
+        );
+
+        let mut title = String::new();
+        zip.by_name("title.txt")
+            .unwrap()
+            .read_to_string(&mut title)
+            .unwrap();
+        assert_eq!(title, "Oguri");
+
+        let mut icon = Vec::new();
+        zip.by_name("cover.png")
+            .unwrap()
+            .read_to_end(&mut icon)
+            .unwrap();
+        let icon = image::load_from_memory(&icon).unwrap();
+        assert_eq!((icon.width(), icon.height()), (96, 96));
+    }
+
+    #[test]
+    fn refuses_what_whatsapp_would_refuse() {
+        assert!(PackInfo::new("Title", "Author", 2).is_err());
+        assert!(PackInfo::new("Title", "Author", 31).is_err());
+        assert!(PackInfo::new("  ", "Author", 5).is_err());
+        assert!(PackInfo::new("Title", "", 5).is_err());
+        assert!(PackInfo::new("Title", "Author", 30).is_ok());
+    }
+}
