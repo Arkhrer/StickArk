@@ -3,42 +3,46 @@ mod outline;
 mod paint;
 mod prepare;
 mod shadow;
+mod sticker;
 
 use std::error::Error;
+use std::path::PathBuf;
 
-use outline::{line, outline, solid_shape};
-use paint::{BLACK, WHITE, paint_behind};
-use prepare::{
-    DRAWING_SCALE, center_on_canvas, crop_to_content, premultiply, shrink_to_sticker, unpremultiply,
-};
-use shadow::add_soft_shadow;
+use clap::Parser;
 
-const LINE_WIDTH: u32 = 2;
-const OUTLINE_WIDTH: u32 = 14;
-const MARGIN: u32 = 16; // free space around the outline, for the shadow
-const USAGE: &str = "usage: stickark INPUT OUTPUT";
+use sticker::{Style, make_sticker};
+
+/// Turns a cutout image into a sticker.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// Image with a transparent background
+    input: PathBuf,
+    /// Where to save the sticker (.webp or .png)
+    output: PathBuf,
+    /// Width of the black line around the image, in pixels (0 for none)
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=20))]
+    line: u32,
+    /// Width of the white outline, in pixels (0 for none)
+    #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u32).range(0..=60))]
+    outline: u32,
+    /// Leave out the soft shadow
+    #[arg(long)]
+    no_shadow: bool,
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
-    let input = args.next().ok_or(USAGE)?;
-    let output = args.next().ok_or(USAGE)?;
+    let args = Args::parse();
+    let style = Style {
+        line: args.line,
+        outline: args.outline,
+        shadow: !args.no_shadow,
+    };
 
-    let cutout = image::open(&input)?.into_rgba8();
-    let cropped = crop_to_content(&cutout).ok_or("the image is completely transparent")?;
+    let cutout = image::open(&args.input)?.into_rgba8();
+    let sticker = make_sticker(&cutout, &style).ok_or("the image is completely transparent")?;
+    sticker.save(&args.output)?;
 
-    let mut drawing = center_on_canvas(&premultiply(&cropped), LINE_WIDTH + OUTLINE_WIDTH + MARGIN);
-    let line_width = (LINE_WIDTH * DRAWING_SCALE) as f32;
-    let outline_width = (OUTLINE_WIDTH * DRAWING_SCALE) as f32;
-
-    // from front to back: each layer goes behind everything painted before it
-    let solid = solid_shape(&drawing);
-    paint_behind(&mut drawing, BLACK, &line(&solid, line_width));
-    let outline = outline(&solid, line_width + outline_width);
-    paint_behind(&mut drawing, WHITE, &outline);
-    add_soft_shadow(&mut drawing, DRAWING_SCALE as f32);
-
-    unpremultiply(&shrink_to_sticker(&drawing)).save(&output)?;
-
-    println!("{}×{} -> {output}", cutout.width(), cutout.height());
+    println!("Saved to {}", args.output.display());
     Ok(())
 }
