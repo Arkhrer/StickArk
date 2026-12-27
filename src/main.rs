@@ -16,6 +16,7 @@ mod prepare;
 mod regions;
 mod restore;
 mod shadow;
+mod steady;
 mod sticker;
 mod timing;
 mod webp;

@@ -1,0 +1,114 @@
+//! Stops the edges of an animation from trembling.
+//!
+//! The AI models look at one frame at a time, so the outline they find changes
+//! a little between frames even where nothing moved. GIFs also have dots that
+//! dance around. Both go away by averaging each frame with the ones next to
+//! it, but only in the places where the picture stood still.
+
+use image::{Rgba, RgbaImage};
+use rayon::prelude::*;
+
+use crate::grid::Grid;
+
+const REACH: usize = 2; // frames on each side
+const BLUR: f32 = 2.5; // so that noise does not look like movement
+const MOVEMENT: f32 = 7.0; // from about this difference on, it is movement
+
+/// Averages each frame with its neighbors in time, except where things moved.
+///
+/// `alpha_moves` tells whether changes in the transparency are movement (the
+/// animation came without a background) or trembling (we removed it).
+pub fn steady(frames: &[RgbaImage], alpha_moves: bool) -> Vec<RgbaImage> {
+    let blurred: Vec<RgbaImage> = frames
+        .par_iter()
+        .map(|frame| blur(frame, alpha_moves))
+        .collect();
+    let weights = weights();
+    (0..frames.len())
+        .into_par_iter()
+        .map(|index| average(frames, &blurred, &weights, index))
+        .collect()
+}
+
+/// How much a neighbor counts for each possible difference between pixels.
+fn weights() -> [f32; 256] {
+    std::array::from_fn(|difference| (-(difference as f32 / MOVEMENT).powi(2)).exp())
+}
+
+fn blur(frame: &RgbaImage, with_alpha: bool) -> RgbaImage {
+    let (width, height) = frame.dimensions();
+    let channel = |index: usize| {
+        Grid::from_fn(width, height, |x, y| frame.get_pixel(x, y)[index] as f32).blur(BLUR)
+    };
+    let colors = [channel(0), channel(1), channel(2)];
+    let alpha = with_alpha.then(|| channel(3));
+    RgbaImage::from_fn(width, height, |x, y| {
+        let [r, g, b] = colors.each_ref().map(|color| color.get(x, y).round() as u8);
+        let a = alpha.as_ref().map_or(255, |a| a.get(x, y).round() as u8);
+        Rgba([r, g, b, a])
+    })
+}
+
+fn average(
+    frames: &[RgbaImage],
+    blurred: &[RgbaImage],
+    weights: &[f32; 256],
+    index: usize,
+) -> RgbaImage {
+    let mut sums: Vec<[f32; 4]> = frames[index].pixels().map(|p| p.0.map(f32::from)).collect();
+    let mut totals = vec![1.0; sums.len()];
+
+    let first = index.saturating_sub(REACH);
+    let last = (index + REACH).min(frames.len() - 1);
+    for neighbor in (first..=last).filter(|&neighbor| neighbor != index) {
+        let movement = blurred[index]
+            .pixels()
+            .zip(blurred[neighbor].pixels())
+            .map(|(here, there)| largest_difference(here, there));
+        let cells = sums.iter_mut().zip(&mut totals);
+        for (((sum, total), pixel), movement) in cells.zip(frames[neighbor].pixels()).zip(movement)
+        {
+            let weight = weights[movement as usize];
+            for (sum, value) in sum.iter_mut().zip(pixel.0) {
+                *sum += value as f32 * weight;
+            }
+            *total += weight;
+        }
+    }
+
+    let mut result = frames[index].clone();
+    for ((pixel, sum), total) in result.pixels_mut().zip(sums).zip(totals) {
+        pixel.0 = sum.map(|value| (value / total).round() as u8);
+    }
+    result
+}
+
+fn largest_difference(a: &Rgba<u8>, b: &Rgba<u8>) -> u8 {
+    let [r, g, b, a] = [0, 1, 2, 3].map(|channel| a[channel].abs_diff(b[channel]));
+    r.max(g).max(b).max(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain(color: [u8; 4]) -> RgbaImage {
+        RgbaImage::from_pixel(20, 20, Rgba(color))
+    }
+
+    #[test]
+    fn trembling_alpha_is_averaged() {
+        let frames = [200, 255, 190].map(|alpha| plain([80, 80, 80, alpha]));
+        let result = steady(&frames, false);
+        assert_eq!(result[1].get_pixel(10, 10).0, [80, 80, 80, 215]);
+    }
+
+    #[test]
+    fn movement_is_left_alone() {
+        let frames = [20, 200].map(|gray| plain([gray, gray, gray, 255]));
+        assert_eq!(steady(&frames, false), frames);
+
+        let frames = [0, 255].map(|alpha| plain([80, 80, 80, alpha]));
+        assert_eq!(steady(&frames, true), frames);
+    }
+}

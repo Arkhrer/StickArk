@@ -13,6 +13,7 @@ use crate::fringes::clean_fringes;
 use crate::pack::FinishedSticker;
 use crate::picture::{FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, is_cutout};
 use crate::prepare::{content_bounds, join_bounds};
+use crate::steady::steady;
 use crate::sticker::{Style, draw, make_sticker};
 use crate::timing::{Shot, cut, resample};
 use crate::webp::encode_animation;
@@ -212,6 +213,7 @@ impl Maker {
         } else {
             frames
         };
+        let frames = steady(&frames, !had_background);
         let cutouts = self.finish_frames(frames, had_background);
         let stickers = self.draw_frames(&cutouts)?;
 
