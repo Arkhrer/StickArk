@@ -1,10 +1,12 @@
 mod distance;
 mod outline;
+mod paint;
 mod prepare;
 
 use std::error::Error;
 
-use outline::add_outline;
+use outline::{outline, solid_shape};
+use paint::{WHITE, paint_behind};
 use prepare::{
     DRAWING_SCALE, center_on_canvas, crop_to_content, premultiply, shrink_to_sticker, unpremultiply,
 };
@@ -22,7 +24,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cropped = crop_to_content(&cutout).ok_or("the image is completely transparent")?;
 
     let mut drawing = center_on_canvas(&premultiply(&cropped), OUTLINE_WIDTH + MARGIN);
-    add_outline(&mut drawing, (OUTLINE_WIDTH * DRAWING_SCALE) as f32);
+    let solid = solid_shape(&drawing);
+    let outline = outline(&solid, (OUTLINE_WIDTH * DRAWING_SCALE) as f32);
+    paint_behind(&mut drawing, WHITE, &outline);
 
     unpremultiply(&shrink_to_sticker(&drawing)).save(&output)?;
 
