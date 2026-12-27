@@ -75,6 +75,50 @@ impl<T: Copy> Grid<T> {
 }
 
 impl Grid<f32> {
+    /// The largest value within `radius` pixels of each pixel. Light areas
+    /// grow and dark ones shrink.
+    pub fn max_around(&self, radius: u32) -> Self {
+        let width = self.width as usize;
+        let rows = self.height as usize;
+        // how far to look sideways, for each distance up or down: a circle
+        let reach = |dy: i32| {
+            ((radius as f32).powi(2) - (dy as f32).powi(2))
+                .sqrt()
+                .round() as u32
+        };
+        let radius = radius as i32;
+
+        let mut result = self.clone();
+        let mut wide = self.cells.clone(); // the maximum looking `step` pixels sideways
+        for step in 0..=radius as u32 {
+            if step > 0 {
+                wide.par_chunks_mut(width).for_each(widen);
+            }
+            let offsets: Vec<i32> = (-radius..=radius).filter(|&dy| reach(dy) == step).collect();
+            result
+                .cells
+                .par_chunks_mut(width)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    for &dy in &offsets {
+                        let source = y.checked_add_signed(dy as isize).filter(|&y| y < rows);
+                        let Some(source) = source else { continue };
+                        for (value, other) in row.iter_mut().zip(&wide[source * width..]) {
+                            *value = value.max(*other);
+                        }
+                    }
+                });
+        }
+        result
+    }
+
+    /// The smallest value within `radius` pixels of each pixel.
+    pub fn min_around(&self, radius: u32) -> Self {
+        self.map(|value| -value)
+            .max_around(radius)
+            .map(|value| -value)
+    }
+
     /// Gaussian blur; `sigma` is in pixels.
     pub fn blur(&self, sigma: f32) -> Self {
         let image: ImageBuffer<Luma<f32>, _> =
@@ -84,6 +128,17 @@ impl Grid<f32> {
             cells: imageops::blur(&image, sigma).into_raw(),
             ..*self
         }
+    }
+}
+
+/// Replaces each value with the largest among itself and its two neighbors.
+fn widen(row: &mut [f32]) {
+    let mut left = f32::NEG_INFINITY;
+    for x in 0..row.len() {
+        let here = row[x];
+        let right = row.get(x + 1).copied().unwrap_or(f32::NEG_INFINITY);
+        row[x] = left.max(here).max(right);
+        left = here;
     }
 }
 
@@ -141,5 +196,16 @@ mod tests {
         let sum = a.combine(&b, |number, flag| if flag { number + 5 } else { number });
 
         assert_eq!(sum, Grid::from_fn(2, 1, |x, _| x * 6));
+    }
+
+    #[test]
+    fn maximum_spreads_in_a_circle() {
+        let dot = Grid::from_fn(9, 9, |x, y| if (x, y) == (4, 4) { 1.0 } else { 0.0 });
+        let spread = dot.max_around(3);
+
+        assert_eq!(spread.get(4, 1), 1.0); // 3 up
+        assert_eq!(spread.get(6, 6), 1.0); // 2 across and 2 down
+        assert_eq!(spread.get(7, 7), 0.0); // the corner of the square
+        assert_eq!(dot.min_around(1).get(4, 4), 0.0);
     }
 }

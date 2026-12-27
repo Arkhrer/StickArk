@@ -1,5 +1,6 @@
 mod cleanup;
 mod distance;
+mod fringes;
 mod grid;
 mod outline;
 mod paint;
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 use clap::Parser;
 
 use cleanup::clean_cutout;
+use fringes::clean_fringes;
 use sticker::{Style, make_sticker};
 
 /// Turns a cutout image into a sticker.
@@ -40,6 +42,9 @@ struct Args {
     /// With --clean, keep a white outline that came with the image
     #[arg(long, requires = "clean")]
     keep_outline: bool,
+    /// Remove the colored fringes that JPEG and video leave around lines
+    #[arg(long)]
+    clean_colors: bool,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -51,6 +56,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let mut cutout = image::open(&args.input)?.into_rgba8();
+    if args.clean_colors {
+        cutout = clean_fringes(&cutout);
+    }
     if args.clean {
         cutout = clean_cutout(&cutout, !args.keep_outline)
             .ok_or("there is nothing solid in the image")?;
