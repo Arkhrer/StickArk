@@ -5,12 +5,13 @@ mod prepare;
 
 use std::error::Error;
 
-use outline::{outline, solid_shape};
-use paint::{WHITE, paint_behind};
+use outline::{line, outline, solid_shape};
+use paint::{BLACK, WHITE, paint_behind};
 use prepare::{
     DRAWING_SCALE, center_on_canvas, crop_to_content, premultiply, shrink_to_sticker, unpremultiply,
 };
 
+const LINE_WIDTH: u32 = 2;
 const OUTLINE_WIDTH: u32 = 14;
 const MARGIN: u32 = 16; // free space between the outline and the border of the sticker
 const USAGE: &str = "usage: stickark INPUT OUTPUT";
@@ -23,9 +24,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cutout = image::open(&input)?.into_rgba8();
     let cropped = crop_to_content(&cutout).ok_or("the image is completely transparent")?;
 
-    let mut drawing = center_on_canvas(&premultiply(&cropped), OUTLINE_WIDTH + MARGIN);
+    let mut drawing = center_on_canvas(&premultiply(&cropped), LINE_WIDTH + OUTLINE_WIDTH + MARGIN);
+    let line_width = (LINE_WIDTH * DRAWING_SCALE) as f32;
+    let outline_width = (OUTLINE_WIDTH * DRAWING_SCALE) as f32;
+
+    // from front to back: each layer goes behind everything painted before it
     let solid = solid_shape(&drawing);
-    let outline = outline(&solid, (OUTLINE_WIDTH * DRAWING_SCALE) as f32);
+    paint_behind(&mut drawing, BLACK, &line(&solid, line_width));
+    let outline = outline(&solid, line_width + outline_width);
     paint_behind(&mut drawing, WHITE, &outline);
 
     unpremultiply(&shrink_to_sticker(&drawing)).save(&output)?;

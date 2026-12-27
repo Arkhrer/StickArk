@@ -5,6 +5,7 @@ use image::{Rgba, Rgba32FImage};
 use crate::distance::Plane;
 
 pub type Color = [f32; 3];
+pub const BLACK: Color = [0.0; 3];
 pub const WHITE: Color = [1.0; 3];
 
 /// Paints `color` behind the drawing. `opacity` says how much paint each pixel
