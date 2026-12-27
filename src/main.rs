@@ -2,6 +2,7 @@ mod distance;
 mod outline;
 mod paint;
 mod prepare;
+mod shadow;
 
 use std::error::Error;
 
@@ -10,10 +11,11 @@ use paint::{BLACK, WHITE, paint_behind};
 use prepare::{
     DRAWING_SCALE, center_on_canvas, crop_to_content, premultiply, shrink_to_sticker, unpremultiply,
 };
+use shadow::add_soft_shadow;
 
 const LINE_WIDTH: u32 = 2;
 const OUTLINE_WIDTH: u32 = 14;
-const MARGIN: u32 = 16; // free space between the outline and the border of the sticker
+const MARGIN: u32 = 16; // free space around the outline, for the shadow
 const USAGE: &str = "usage: stickark INPUT OUTPUT";
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -33,6 +35,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     paint_behind(&mut drawing, BLACK, &line(&solid, line_width));
     let outline = outline(&solid, line_width + outline_width);
     paint_behind(&mut drawing, WHITE, &outline);
+    add_soft_shadow(&mut drawing, DRAWING_SCALE as f32);
 
     unpremultiply(&shrink_to_sticker(&drawing)).save(&output)?;
 
