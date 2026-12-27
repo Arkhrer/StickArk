@@ -83,11 +83,11 @@ fn tile_sizes(image: &RgbImage) -> (u32, u32) {
     (tile_size(image.width()), tile_size(image.height()))
 }
 
-/// The side of the tiles for an image side: just enough, up to the maximum.
+/// The side of the tiles for an image side. It is divided into as few parts as
+/// possible, all of the same size, so that no tile is mostly repeated pixels.
 fn tile_size(side: u32) -> u32 {
-    (side + 2 * OVERLAP)
-        .next_multiple_of(TILE_STEP)
-        .min(MAX_TILE)
+    let parts = side.div_ceil(MAX_TILE - 2 * OVERLAP);
+    (side.div_ceil(parts) + 2 * OVERLAP).next_multiple_of(TILE_STEP)
 }
 
 /// How many whole times `size` fits in `value`, and what is left.
@@ -129,7 +129,9 @@ mod tests {
     fn tiles_fit_the_image_and_the_model() {
         assert_eq!(tile_size(10), 128);
         assert_eq!(tile_size(300), 384);
-        assert_eq!(tile_size(4000), 512);
+        assert_eq!(tile_size(448), 512);
+        assert_eq!(tile_size(498), 320); // two of 320 instead of two of 512
+        assert!((1..5000).all(|side| tile_size(side) <= MAX_TILE));
     }
 
     #[test]
