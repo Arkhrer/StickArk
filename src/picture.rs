@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result};
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, RgbImage, RgbaImage};
+use image::{DynamicImage, GrayImage, Pixel, Rgb, RgbImage, RgbaImage};
+use rayon::prelude::*;
 
 use crate::background::{Method, find_subjects};
 use crate::cleanup::{OldOutline, clean_cutout};
@@ -33,6 +34,13 @@ pub fn is_cutout(image: &RgbaImage) -> bool {
     transparent * 50 > image.pixels().len() // more than 2%
 }
 
+impl Treatment {
+    /// Whether an image that is already a cutout needs the AI models.
+    pub fn improves(&self, cutout: &RgbaImage) -> bool {
+        self.reduce_noise || (self.enlarge && is_small(cutout.dimensions()))
+    }
+}
+
 /// Improves the images and makes their background transparent.
 ///
 /// Working on many at once is much faster than one by one, because each model
@@ -43,23 +51,11 @@ pub fn cut_out(
     treatment: &Treatment,
     max_size: u32,
 ) -> Result<Vec<RgbaImage>> {
-    let mut images: Vec<RgbImage> = images
+    let images = images
         .into_iter()
         .map(|image| DynamicImage::from(image).into_rgb8())
         .collect();
-    if treatment.clean_colors {
-        images = images.into_iter().map(without_fringes).collect();
-    }
-    if treatment.reduce_noise {
-        images = reduce_noise(engine, &images).context("could not reduce the noise")?;
-    }
-    if treatment.enlarge {
-        images = enlarge_small(engine, images).context("could not enlarge the image")?;
-    }
-    images = images
-        .into_iter()
-        .map(|image| to_working_size(image, max_size))
-        .collect();
+    let mut images = improve(engine, images, treatment, max_size)?;
     if treatment.clean_colors && (treatment.enlarge || treatment.reduce_noise) {
         // the models sharpen what was left
         images = images.into_iter().map(without_fringes).collect();
@@ -69,14 +65,89 @@ pub fn cut_out(
         return Ok(images.into_iter().map(to_rgba).collect());
     };
     let masks = find_subjects(engine, &images, method).context("could not find the subject")?;
-    let cutouts = images.into_iter().zip(masks).map(|(image, mask)| {
-        let mut cutout = to_rgba(image);
-        for (pixel, mask) in cutout.pixels_mut().zip(mask.pixels()) {
-            pixel[3] = mask[0];
-        }
-        cutout
-    });
-    Ok(cutouts.collect())
+    Ok(images.into_iter().zip(&masks).map(with_alpha).collect())
+}
+
+/// Improves images that came without a background, and leaves it that way.
+pub fn improve_cutouts(
+    engine: &mut Engine,
+    cutouts: &[RgbaImage],
+    treatment: &Treatment,
+    max_size: u32,
+) -> Result<Vec<RgbaImage>> {
+    let colors = cutouts.par_iter().map(spread_colors).collect();
+    let colors = improve(engine, colors, treatment, max_size)?;
+
+    // the same model also enlarges the transparency, or the edges would be
+    // blurred next to such sharp colors
+    let mut alphas: Vec<RgbImage> = cutouts.iter().map(alpha_as_gray).collect();
+    if treatment.enlarge {
+        alphas = enlarge_small(engine, alphas).context("could not enlarge the image")?;
+    }
+    let pairs = colors.into_iter().zip(alphas);
+    Ok(pairs
+        .map(|(colors, alpha)| {
+            let alpha = DynamicImage::from(alpha).into_luma8();
+            let (width, height) = colors.dimensions();
+            let alpha = imageops::resize(&alpha, width, height, FilterType::Lanczos3);
+            with_alpha((colors, &alpha))
+        })
+        .collect())
+}
+
+/// Everything that can be done before knowing where the subject is.
+fn improve(
+    engine: &mut Engine,
+    mut images: Vec<RgbImage>,
+    treatment: &Treatment,
+    max_size: u32,
+) -> Result<Vec<RgbImage>> {
+    if treatment.clean_colors {
+        images = images.into_iter().map(without_fringes).collect();
+    }
+    if treatment.reduce_noise {
+        images = reduce_noise(engine, &images).context("could not reduce the noise")?;
+    }
+    if treatment.enlarge {
+        images = enlarge_small(engine, images).context("could not enlarge the image")?;
+    }
+    Ok(images
+        .into_iter()
+        .map(|image| to_working_size(image, max_size))
+        .collect())
+}
+
+/// Continues the colors of a cutout into its transparent part, whose own color,
+/// almost always black, would leak into the edges when enlarging.
+fn spread_colors(cutout: &RgbaImage) -> RgbImage {
+    let spread = recover_edge_colors(cutout);
+    RgbImage::from_fn(cutout.width(), cutout.height(), |x, y| {
+        let original = cutout.get_pixel(x, y);
+        let source = if original[3] < 128 {
+            spread.get_pixel(x, y)
+        } else {
+            original
+        };
+        source.to_rgb()
+    })
+}
+
+fn alpha_as_gray(image: &RgbaImage) -> RgbImage {
+    RgbImage::from_fn(image.width(), image.height(), |x, y| {
+        Rgb([image.get_pixel(x, y)[3]; 3])
+    })
+}
+
+fn with_alpha((image, alpha): (RgbImage, &GrayImage)) -> RgbaImage {
+    let mut result = to_rgba(image);
+    for (pixel, alpha) in result.pixels_mut().zip(alpha.pixels()) {
+        pixel[3] = alpha[0];
+    }
+    result
+}
+
+fn is_small((width, height): (u32, u32)) -> bool {
+    width.max(height) < MIN_SIZE
 }
 
 /// Fixes the edges of what `cut_out` returns, or `None` if nothing was left.
@@ -85,15 +156,14 @@ pub fn finish_cutout(cutout: &RgbaImage, old_outline: OldOutline) -> Option<Rgba
 }
 
 fn enlarge_small(engine: &mut Engine, mut images: Vec<RgbImage>) -> Result<Vec<RgbImage>> {
-    let is_small = |image: &RgbImage| image.width().max(image.height()) < MIN_SIZE;
     let small: Vec<RgbImage> = images
         .iter()
-        .filter(|image| is_small(image))
+        .filter(|image| is_small(image.dimensions()))
         .cloned()
         .collect();
     let mut enlarged = enlarge(engine, &small)?.into_iter();
     for image in &mut images {
-        if is_small(image) {
+        if is_small(image.dimensions()) {
             *image = enlarged.next().context("an image is missing")?;
         }
     }
@@ -146,5 +216,18 @@ mod tests {
         assert_eq!(size(512, 256), (1024, 512)); // too small
         assert_eq!(size(1200, 900), (1200, 900)); // just right
         assert_eq!(size(3072, 1536), (1536, 768)); // too large
+    }
+
+    #[test]
+    fn spread_colors_covers_the_transparent_part() {
+        let mut cutout = RgbaImage::new(64, 64); // transparent black
+        for y in 16..48 {
+            for x in 16..48 {
+                cutout.put_pixel(x, y, Rgba([200, 40, 90, 255]));
+            }
+        }
+        let colors = spread_colors(&cutout);
+        assert_eq!(colors.get_pixel(30, 30).0, [200, 40, 90]);
+        assert!(colors.get_pixel(14, 30)[0] > 150);
     }
 }

@@ -12,7 +12,9 @@ use crate::film::Film;
 use crate::fit::{Fitted, encode_to_fit};
 use crate::fringes::clean_fringes;
 use crate::pack::FinishedSticker;
-use crate::picture::{FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, is_cutout};
+use crate::picture::{
+    FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, improve_cutouts, is_cutout,
+};
 use crate::prepare::{content_bounds, join_bounds};
 use crate::steady::steady;
 use crate::sticker::{Style, draw, make_sticker};
@@ -120,7 +122,13 @@ impl Maker {
 
     fn make_still(&mut self, mut images: Vec<(String, RgbaImage)>) -> Result<Vec<FinishedSticker>> {
         let had_background: Vec<bool> = images.iter().map(|(_, image)| !is_cutout(image)).collect();
-        self.cut_out_marked(&mut images, &had_background)?;
+        let treatment = &self.options.treatment;
+        let improvable: Vec<bool> = images
+            .iter()
+            .map(|(_, image)| is_cutout(image) && treatment.improves(image))
+            .collect();
+        self.replace_marked(&mut images, &had_background, Self::cut_out)?;
+        self.replace_marked(&mut images, &improvable, Self::improve)?;
 
         images
             .iter()
@@ -132,8 +140,14 @@ impl Maker {
             .collect()
     }
 
-    /// Cuts out the images marked in `marks`, all together, which is faster.
-    fn cut_out_marked(&mut self, images: &mut [(String, RgbaImage)], marks: &[bool]) -> Result<()> {
+    /// Passes the images marked in `marks` through `process`, all together,
+    /// which is faster.
+    fn replace_marked(
+        &mut self,
+        images: &mut [(String, RgbaImage)],
+        marks: &[bool],
+        process: fn(&mut Self, Vec<RgbaImage>, u32) -> Result<Vec<RgbaImage>>,
+    ) -> Result<()> {
         let mut places = Vec::new();
         let mut pictures = Vec::new();
         for ((_, image), marked) in images.iter_mut().zip(marks) {
@@ -142,25 +156,34 @@ impl Maker {
                 places.push(image);
             }
         }
-        let cutouts = self.cut_out(pictures, STILL_SIZE)?;
-        for (place, cutout) in places.into_iter().zip(cutouts) {
-            *place = cutout;
+        if pictures.is_empty() {
+            return Ok(()); // no need to start the engine
+        }
+        let processed = process(self, pictures, STILL_SIZE)?;
+        for (place, image) in places.into_iter().zip(processed) {
+            *place = image;
         }
         Ok(())
     }
 
     fn cut_out(&mut self, images: Vec<RgbaImage>, max_size: u32) -> Result<Vec<RgbaImage>> {
-        if images.is_empty() {
-            return Ok(images); // no need to start the engine
+        let (engine, treatment) = self.engine()?;
+        cut_out(engine, images, treatment, max_size)
+    }
+
+    fn improve(&mut self, cutouts: Vec<RgbaImage>, max_size: u32) -> Result<Vec<RgbaImage>> {
+        let (engine, treatment) = self.engine()?;
+        improve_cutouts(engine, &cutouts, treatment, max_size)
+    }
+
+    /// The engine, started on the first use, and what to do with it.
+    fn engine(&mut self) -> Result<(&mut Engine, &Treatment)> {
+        if self.engine.is_none() {
+            let engine = Engine::start(self.options.processor, Box::new(show_progress))?;
+            self.engine = Some(engine);
         }
-        let engine = match &mut self.engine {
-            Some(engine) => engine,
-            None => {
-                let engine = Engine::start(self.options.processor, Box::new(show_progress))?;
-                self.engine.insert(engine)
-            }
-        };
-        cut_out(engine, images, &self.options.treatment, max_size)
+        let engine = self.engine.as_mut().context("the engine did not start")?;
+        Ok((engine, &self.options.treatment))
     }
 
     /// The last fixes, the effects and the file.
@@ -214,6 +237,10 @@ impl Maker {
         let had_background = !is_cutout(&frames[0]);
         let frames = if had_background {
             self.cut_out(frames, FRAME_SIZE)?
+        } else if self.options.treatment.improves(&frames[0]) {
+            self.improve(frames, FRAME_SIZE)?
+        } else if self.options.treatment.clean_colors {
+            frames.par_iter().map(clean_fringes).collect()
         } else {
             frames
         };
