@@ -46,19 +46,29 @@ impl PackInfo {
     }
 }
 
-/// Encodes a sticker as WhatsApp accepts it.
-pub fn encode_sticker(sticker: &RgbaImage) -> Result<Vec<u8>> {
-    encode_within(sticker, MAX_STICKER_BYTES).context("the sticker does not fit in 100 KB")
+/// A sticker ready for WhatsApp.
+pub struct FinishedSticker {
+    /// The contents of the .webp file.
+    pub file: Vec<u8>,
+    /// The same image before being compressed.
+    pub image: RgbaImage,
+}
+
+impl FinishedSticker {
+    pub fn still(image: RgbaImage) -> Result<Self> {
+        let file = encode_within(&image, MAX_STICKER_BYTES).context("it does not fit in 100 KB")?;
+        Ok(Self { file, image })
+    }
 }
 
 /// Writes the pack. The first sticker becomes its icon.
 pub fn write_pack(
     destination: impl Write + Seek,
     info: &PackInfo,
-    stickers: &[RgbaImage],
+    stickers: &[FinishedSticker],
 ) -> Result<()> {
-    let cover = stickers.first().context("the pack is empty")?;
-    let icon = encode_icon(cover)?;
+    let first = stickers.first().context("the pack is empty")?;
+    let icon = encode_icon(&first.image)?;
 
     let mut zip = ZipWriter::new(destination);
     let mut add = |name: &str, content: &[u8]| -> Result<()> {
@@ -70,8 +80,7 @@ pub fn write_pack(
     add("author.txt", info.author.as_bytes())?;
     add("cover.png", &icon)?;
     for (number, sticker) in (1..).zip(stickers) {
-        let file = encode_sticker(sticker).with_context(|| format!("sticker {number}"))?;
-        add(&format!("{number:02}.webp"), &file)?;
+        add(&format!("{number:02}.webp"), &sticker.file)?;
     }
     zip.finish()?;
     Ok(())
@@ -98,7 +107,10 @@ mod tests {
 
     #[test]
     fn pack_has_everything_the_apps_expect() {
-        let sticker = |red| RgbaImage::from_pixel(512, 512, Rgba([red, 60, 60, 255]));
+        let sticker = |red| {
+            let image = RgbaImage::from_pixel(512, 512, Rgba([red, 60, 60, 255]));
+            FinishedSticker::still(image).unwrap()
+        };
         let info = PackInfo::new(" Oguri ", "Ark", 3).unwrap();
         let mut file = Cursor::new(Vec::new());
         write_pack(&mut file, &info, &[sticker(10), sticker(20), sticker(30)]).unwrap();

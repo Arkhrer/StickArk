@@ -5,6 +5,7 @@ mod edge_colors;
 mod engine;
 mod fringes;
 mod grid;
+mod maker;
 mod models;
 mod outline;
 mod pack;
@@ -23,15 +24,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use image::RgbaImage;
 
 use background::Method;
-use cleanup::clean_cutout;
-use engine::{Engine, Processor};
-use fringes::clean_fringes;
-use pack::{PackInfo, encode_sticker, write_pack};
-use picture::{Treatment, cut_out, finish_cutout, is_cutout};
-use sticker::{Style, make_sticker};
+use engine::Processor;
+use maker::{Maker, Options, Source};
+use pack::{PackInfo, write_pack};
+use picture::Treatment;
+use sticker::Style;
 
 /// Turns images into stickers.
 ///
@@ -106,11 +105,11 @@ fn save_sticker(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
     let [_] = inputs else {
         bail!("several images only fit in a pack; use an output that ends in .wastickers");
     };
-    let sticker = create_stickers(args, inputs)?.remove(0);
+    let sticker = Maker::new(options(args)).make(open(inputs)?)?.remove(0);
     let result = if extension(output) == "webp" {
-        encode_sticker(&sticker).and_then(|file| Ok(fs::write(output, file)?))
+        fs::write(output, sticker.file).map_err(anyhow::Error::from)
     } else {
-        sticker.save(output).map_err(Into::into)
+        sticker.image.save(output).map_err(anyhow::Error::from)
     };
     result.with_context(|| format!("could not save {}", output.display()))
 }
@@ -121,105 +120,37 @@ fn save_pack(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
     let author = args.author.as_deref().context("a pack needs --author")?;
     let info = PackInfo::new(title, author, inputs.len())?;
 
-    let stickers = create_stickers(args, inputs)?;
+    let stickers = Maker::new(options(args)).make(open(inputs)?)?;
     File::create(output)
         .map_err(Into::into)
         .and_then(|file| write_pack(file, &info, &stickers))
         .with_context(|| format!("could not save {}", output.display()))
 }
 
-/// Makes one sticker from each input, in the same order.
-fn create_stickers(args: &Args, inputs: &[PathBuf]) -> Result<Vec<RgbaImage>> {
-    let mut images = Vec::new();
-    for input in inputs {
-        let image =
-            image::open(input).with_context(|| format!("could not open {}", input.display()))?;
-        images.push(image.into_rgba8());
-    }
-
-    let has_background: Vec<bool> = images.iter().map(|image| !is_cutout(image)).collect();
-    remove_backgrounds(args, &mut images, &has_background)?;
-
-    let style = Style {
-        line: args.line,
-        outline: args.outline,
-        shadow: !args.no_shadow,
-    };
-    images
-        .iter()
-        .zip(inputs)
-        .zip(has_background)
-        .map(|((image, input), had_background)| {
-            let cutout = finish(args, image, had_background)
-                .with_context(|| format!("there is nothing solid in {}", input.display()))?;
-            make_sticker(&cutout, &style)
-                .with_context(|| format!("{} is completely transparent", input.display()))
-        })
-        .collect()
+fn open(inputs: &[PathBuf]) -> Result<Vec<Source>> {
+    inputs.iter().map(|input| Source::open(input)).collect()
 }
 
-/// Cuts out all the images marked in `has_background`, in place.
-fn remove_backgrounds(
-    args: &Args,
-    images: &mut [RgbaImage],
-    has_background: &[bool],
-) -> Result<()> {
-    let marked = images
-        .iter_mut()
-        .zip(has_background)
-        .filter(|(_, marked)| **marked);
-    let (places, pictures): (Vec<_>, Vec<_>) = marked
-        .map(|(image, _)| {
-            let picture = std::mem::take(image); // leaves an empty image there
-            (image, picture)
-        })
-        .unzip();
-    if pictures.is_empty() {
-        return Ok(()); // no need to start the engine
-    }
-
-    let processor = if args.cpu {
-        Processor::Cpu
-    } else {
-        Processor::GraphicsCard
-    };
-    let treatment = Treatment {
-        method: (!args.keep_background).then_some(args.method),
-        reduce_noise: args.denoise,
-        enlarge: !args.no_enlarge,
-        clean_colors: args.clean_colors,
-    };
-    let mut engine = Engine::start(processor, Box::new(show_progress))?;
-    let cutouts = cut_out(&mut engine, pictures, &treatment)?;
-    for (place, cutout) in places.into_iter().zip(cutouts) {
-        *place = cutout;
-    }
-    Ok(())
-}
-
-/// The last fixes before drawing the effects.
-fn finish(args: &Args, image: &RgbaImage, had_background: bool) -> Option<RgbaImage> {
-    if had_background {
-        if args.keep_background {
-            return Some(image.clone());
-        }
-        return finish_cutout(image, args.keep_outline);
-    }
-    let mut image = image.clone();
-    if args.clean_colors {
-        image = clean_fringes(&image);
-    }
-    if args.clean {
-        image = clean_cutout(&image, !args.keep_outline)?;
-    }
-    Some(image)
-}
-
-/// Keeps a single line up to date while a slow task goes on.
-fn show_progress(task: &str, done: usize, total: usize) {
-    eprint!("\r{task}: {done}/{total}");
-    if done == total {
-        eprintln!();
+fn options(args: &Args) -> Options {
+    Options {
+        style: Style {
+            line: args.line,
+            outline: args.outline,
+            shadow: !args.no_shadow,
+        },
+        treatment: Treatment {
+            method: (!args.keep_background).then_some(args.method),
+            reduce_noise: args.denoise,
+            enlarge: !args.no_enlarge,
+            clean_colors: args.clean_colors,
+        },
+        keep_outline: args.keep_outline,
+        clean: args.clean,
+        processor: if args.cpu {
+            Processor::Cpu
+        } else {
+            Processor::GraphicsCard
+        },
     }
 }
 
