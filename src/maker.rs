@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
 use crate::engine::{Engine, Processor};
 use crate::film::Film;
+use crate::fit::{Fitted, encode_to_fit};
 use crate::fringes::clean_fringes;
 use crate::pack::FinishedSticker;
 use crate::picture::{FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, is_cutout};
@@ -16,13 +17,13 @@ use crate::prepare::{content_bounds, join_bounds};
 use crate::steady::steady;
 use crate::sticker::{Style, draw, make_sticker};
 use crate::timing::{Shot, cut, resample};
-use crate::webp::encode_animation;
 
 /// WhatsApp refuses animations longer than this, in milliseconds,
 const MAX_LENGTH: u32 = 10_000;
 /// and larger than this, in bytes.
 const MAX_ANIMATION_BYTES: usize = 500_000;
-const ANIMATION_QUALITY: f32 = 50.0;
+/// Below this quality, a person may prefer a shorter animation.
+const LOW_QUALITY: usize = 40;
 
 /// Everything a person can choose.
 pub struct Options {
@@ -217,17 +218,18 @@ impl Maker {
         let cutouts = self.finish_frames(frames, had_background);
         let stickers = self.draw_frames(&cutouts)?;
 
-        let images: Vec<&RgbaImage> = stickers.iter().collect();
-        let durations: Vec<u32> = shots.iter().map(|shot| shot.duration).collect();
-        let file = encode_animation(&images, &durations, ANIMATION_QUALITY)
-            .context("could not write the animation")?;
-        ensure!(
-            file.len() <= MAX_ANIMATION_BYTES,
-            "the animation takes {} KB and WhatsApp accepts 500; choose a shorter part",
-            file.len() / 1000
-        );
+        let shots: Vec<Shot> = (0..)
+            .zip(&shots)
+            .map(|(frame, shot)| Shot { frame, ..*shot }) // now a position in `stickers`
+            .collect();
+        let fitted = encode_to_fit(&stickers, &shots, MAX_ANIMATION_BYTES)
+            .context("it does not fit in 500 KB; choose a shorter part with --start and --end")?;
+        report_fit(&fitted, &shots);
         let image = stickers.into_iter().next().context("no frames")?;
-        Ok(FinishedSticker { file, image })
+        Ok(FinishedSticker {
+            file: fitted.file,
+            image,
+        })
     }
 
     /// The frames that will appear, already at the right pace.
@@ -289,6 +291,19 @@ fn most_have_outline(frames: &[RgbaImage]) -> bool {
     let samples: Vec<&RgbaImage> = frames.iter().step_by((frames.len() / 8).max(1)).collect();
     let outlined = samples.par_iter().filter(|frame| has_old_outline(frame));
     outlined.count() * 2 >= samples.len()
+}
+
+fn report_fit(fitted: &Fitted, shots: &[Shot]) {
+    let seconds = shots.iter().map(|shot| shot.duration).sum::<u32>() as f64 / 1000.0;
+    eprintln!(
+        "{seconds:.1} s, {:.0} frames per second, quality {}, {} KB",
+        fitted.frames as f64 / seconds,
+        fitted.quality,
+        fitted.file.len() / 1000
+    );
+    if fitted.quality < LOW_QUALITY {
+        eprintln!("It was compressed a lot; a shorter part would look better.");
+    }
 }
 
 fn failure(name: &str) -> String {

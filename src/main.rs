@@ -4,6 +4,7 @@ mod distance;
 mod edge_colors;
 mod engine;
 mod film;
+mod fit;
 mod fringes;
 mod grid;
 mod maker;
