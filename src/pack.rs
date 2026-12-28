@@ -68,6 +68,7 @@ pub fn file_name(title: &str) -> String {
 }
 
 /// A sticker ready for WhatsApp.
+#[derive(Clone)]
 pub struct FinishedSticker {
     /// The contents of the .webp file.
     pub file: Vec<u8>,

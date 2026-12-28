@@ -9,7 +9,7 @@ use clap::Parser;
 
 use crate::background::Method;
 use crate::color::{Rgb, read_color};
-use crate::discord::{convert, file_names};
+use crate::discord::{file_names, save_all};
 use crate::engine::Processor;
 use crate::entry::name_of;
 use crate::maker::{Maker, Options, Source, Timing};
@@ -154,24 +154,18 @@ fn save_for_discord(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()
         .collect::<Result<_>>()?;
     let stickers = make(args, sources)?;
     let files: Vec<PathBuf> = if to_folder {
-        fs::create_dir_all(output)
-            .with_context(|| format!("could not create {}", output.display()))?;
         let names: Vec<String> = inputs.iter().map(|input| name_of(input)).collect();
         let names = file_names(names.iter().map(String::as_str));
         names.iter().map(|name| output.join(name)).collect()
     } else {
         vec![output.to_path_buf()]
     };
-    for (sticker, file) in stickers.iter().zip(files) {
-        let converted = convert(sticker)?;
-        if converted.shortened {
-            println!(
-                "{}: only the first 5 seconds, the most Discord accepts",
-                file.display()
-            );
-        }
-        fs::write(&file, converted.file)
-            .with_context(|| format!("could not save {}", file.display()))?;
+    let stickers: Vec<_> = files.into_iter().zip(stickers).collect();
+    for file in save_all(&stickers)? {
+        println!(
+            "{}: only the first 5 seconds, the most Discord accepts",
+            file.display()
+        );
     }
     Ok(())
 }

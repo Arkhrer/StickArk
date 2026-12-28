@@ -5,7 +5,9 @@
 //! its pixels are either opaque or transparent, and the shadow needs more.
 
 use std::collections::HashSet;
+use std::fs;
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use image::codecs::webp::WebPDecoder;
@@ -15,7 +17,7 @@ use rayon::prelude::*;
 
 use crate::apng::{choose_palette, encode_animation};
 use crate::fit::plans;
-use crate::language::tr;
+use crate::language::{tr, tr_with};
 use crate::pack::{FinishedSticker, file_name};
 use crate::prepare::{premultiply, unpremultiply};
 use crate::timing::{Shot, cut, marks};
@@ -33,14 +35,14 @@ const GOOD_COLORS: [usize; 5] = [256, 192, 128, 96, 64];
 const LAST_COLORS: [usize; 5] = [48, 40, 32, 24, 16];
 
 /// A sticker ready for Discord.
-pub struct DiscordSticker {
+struct DiscordSticker {
     /// The contents of the .png file.
-    pub file: Vec<u8>,
+    file: Vec<u8>,
     /// Whether the end of the animation was left out, for being too long.
-    pub shortened: bool,
+    shortened: bool,
 }
 
-pub fn convert(sticker: &FinishedSticker) -> Result<DiscordSticker> {
+fn convert(sticker: &FinishedSticker) -> Result<DiscordSticker> {
     if sticker.animation.is_none() {
         let mut file = Vec::new();
         // even without any compression, this size would fit
@@ -92,6 +94,24 @@ fn encode_to_fit(images: &[RgbaImage], shots: &[Shot], limit: usize) -> Option<V
         let file = encode_animation(&frames, &durations, &palette).ok()?;
         (file.len() <= limit).then_some(file)
     })
+}
+
+/// Converts each sticker and writes it in its file. Returns the files of the
+/// ones that lost their end, for being too long.
+pub fn save_all(stickers: &[(PathBuf, FinishedSticker)]) -> Result<Vec<&Path>> {
+    let mut shortened = Vec::new();
+    for (file, sticker) in stickers {
+        let converted = convert(sticker)?;
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(file, converted.file)
+            .with_context(|| tr_with("could not save {}", &[&file.display()]))?;
+        if converted.shortened {
+            shortened.push(file.as_path());
+        }
+    }
+    Ok(shortened)
 }
 
 /// A file name for each sticker, without two alike. Some systems see no
@@ -178,6 +198,22 @@ mod tests {
 
         let converted = convert(&animated(&images[..5], 1000)).unwrap();
         assert!(!converted.shortened);
+    }
+
+    #[test]
+    fn saves_every_file_and_tells_which_lost_their_end() {
+        let folder = std::env::temp_dir().join("stickark-discord");
+        let long: Vec<RgbaImage> = (0..6).map(|index| plain(index * 40)).collect();
+        let stickers = [
+            (
+                folder.join("still.png"),
+                FinishedSticker::still(plain(9)).unwrap(),
+            ),
+            (folder.join("long.png"), animated(&long, 1000)),
+        ];
+        assert_eq!(save_all(&stickers).unwrap(), [folder.join("long.png")]);
+        assert!(stickers.iter().all(|(file, _)| file.exists()));
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

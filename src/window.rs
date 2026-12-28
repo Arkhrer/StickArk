@@ -18,6 +18,7 @@ use slint::{CloseRequestResponse, ComponentHandle, Image, Model, Timer, TimerMod
 
 use crate::color::{read_color, write_color};
 use crate::correction::{Canvas, Correction, Stroke};
+use crate::discord::file_names;
 use crate::engine::{Processor, has_graphics_card};
 use crate::entry::{Sticker, from_slint_color, name_of, to_choices, to_slint, to_slint_color};
 use crate::language::{self, decimal, tr, tr_with};
@@ -115,6 +116,14 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_save_pack({
         let app = app.clone();
         move || save(app.clone(), App::pack_to_save)
+    });
+    window.on_save_for_discord({
+        let app = app.clone();
+        move || save_for_discord(&app)
+    });
+    window.on_save_all_for_discord({
+        let app = app.clone();
+        move || save_all_for_discord(&app)
     });
     window.on_new_project({
         let app = app.clone();
@@ -283,6 +292,65 @@ fn save(app: Rc<RefCell<App>>, prepare: fn(&App) -> Result<Document>) {
     slint::spawn_local(task).expect("the window is running");
 }
 
+/// Asks where to save the selected sticker for Discord, and starts saving it.
+fn save_for_discord(app: &Rc<RefCell<App>>) {
+    let app = app.clone();
+    let selected = app.borrow().selected_finished().map(|(name, sticker)| {
+        (file_name(name), sticker.clone()) // it may change during the dialog
+    });
+    let (name, sticker) = match selected {
+        Ok(selected) => selected,
+        Err(error) => return app.borrow_mut().say(format!("{error:#}")),
+    };
+    let dialog = AsyncFileDialog::new()
+        .add_filter("png", &["png"])
+        .set_file_name(format!("{name}.png"));
+    let task = async move {
+        if let Some(file) = dialog.save_file().await {
+            let file = with_extension(file.path(), "png");
+            let stickers = vec![(file.clone(), sticker)];
+            app.borrow_mut().start_saving_for_discord(file, stickers);
+        }
+    };
+    slint::spawn_local(task).expect("the window is running");
+}
+
+/// Asks for a folder, and starts saving all the stickers in a new one inside it.
+fn save_all_for_discord(app: &Rc<RefCell<App>>) {
+    let app = app.clone();
+    let finished = app
+        .borrow()
+        .all_finished()
+        .map(|stickers| stickers.into_iter().cloned().collect::<Vec<_>>());
+    let stickers = match finished {
+        Ok(stickers) => stickers,
+        Err(error) => return app.borrow_mut().say(format!("{error:#}")),
+    };
+    let names = app.borrow().names();
+    let title = match file_name(&app.borrow().title) {
+        title if title.is_empty() => "Discord".to_string(),
+        title => format!("{title} (Discord)"),
+    };
+    let task = async move {
+        if let Some(chosen) = AsyncFileDialog::new().pick_folder().await {
+            let folder = new_folder(chosen.path(), &title);
+            let files = names.iter().map(|name| folder.join(name));
+            let stickers = files.zip(stickers).collect();
+            app.borrow_mut().start_saving_for_discord(folder, stickers);
+        }
+    };
+    slint::spawn_local(task).expect("the window is running");
+}
+
+/// A folder that does not exist yet, so that nothing is overwritten.
+fn new_folder(parent: &Path, name: &str) -> PathBuf {
+    let numbered = (2..).map(|number| parent.join(format!("{name} {number}")));
+    std::iter::once(parent.join(name))
+        .chain(numbered)
+        .find(|folder| !folder.exists())
+        .expect("the numbers do not end")
+}
+
 /// Where to go after leaving the current project.
 enum Next {
     New,
@@ -364,6 +432,22 @@ fn save_project_to(app: &Rc<RefCell<App>>, file: &Path, next: Option<Next>) {
     let saved = app.borrow_mut().save_project(file);
     if let (true, Some(next)) = (saved, next) {
         go_to(app, next);
+    }
+}
+
+/// Tells how saving for Discord went.
+fn describe_saved(destination: &Path, shortened: Result<Vec<PathBuf>>) -> String {
+    let place = destination.display();
+    match shortened {
+        Ok(files) if files.is_empty() => tr_with("Saved to {}", &[&place]),
+        Ok(files) => {
+            let names: Vec<String> = files.iter().map(|file| name_of(file)).collect();
+            tr_with(
+                "Saved to {}. Discord takes at most 5 seconds, so only the start was used in: {}",
+                &[&place, &names.join(", ")],
+            )
+        }
+        Err(error) => tr_with("Could not save {}: {}", &[&place, &format!("{error:#}")]),
     }
 }
 
@@ -860,15 +944,21 @@ impl App {
         self.show_pack();
     }
 
-    fn sticker_to_save(&self) -> Result<Document> {
+    /// The selected sticker and its name, if it is ready.
+    fn selected_finished(&self) -> Result<(&str, &FinishedSticker)> {
         let sticker = self
             .selected_sticker()
             .context(tr("no sticker is selected"))?;
         let finished = sticker
             .ready()
             .context(tr("the sticker is not ready yet"))?;
+        Ok((&sticker.name, finished))
+    }
+
+    fn sticker_to_save(&self) -> Result<Document> {
+        let (name, finished) = self.selected_finished()?;
         Ok(Document {
-            name: sticker.name.clone(),
+            name: name.to_string(),
             extension: "webp",
             content: finished.file.clone(),
         })
@@ -885,6 +975,10 @@ impl App {
     /// The information and the stickers of the pack, if it is complete.
     fn check_pack(&self) -> Result<(PackInfo, Vec<&FinishedSticker>)> {
         let info = PackInfo::new(&self.title, &self.author, self.stickers.len())?;
+        Ok((info, self.all_finished()?))
+    }
+
+    fn all_finished(&self) -> Result<Vec<&FinishedSticker>> {
         ensure!(
             self.stickers
                 .iter()
@@ -892,10 +986,22 @@ impl App {
             tr("fix or remove the sticker that failed")
         );
         let stickers: Option<Vec<_>> = self.stickers.iter().map(Sticker::ready).collect();
-        Ok((
-            info,
-            stickers.context(tr("some stickers are not ready yet"))?,
-        ))
+        stickers.context(tr("some stickers are not ready yet"))
+    }
+
+    /// The name of the file of each sticker, for Discord.
+    fn names(&self) -> Vec<String> {
+        file_names(self.stickers.iter().map(|sticker| sticker.name.as_str()))
+    }
+
+    /// The end comes as `News::SavedForDiscord`.
+    fn start_saving_for_discord(
+        &mut self,
+        destination: PathBuf,
+        stickers: Vec<(PathBuf, FinishedSticker)>,
+    ) {
+        self.workers.save_for_discord(destination, stickers);
+        self.say(tr("Saving for Discord…").to_string());
     }
 
     fn pack_to_save(&self) -> Result<Document> {
@@ -1211,6 +1317,9 @@ impl App {
                     self.open_soon(images);
                 }
                 News::Pasted(Err(error)) => self.notice = format!("{error:#}"),
+                News::SavedForDiscord(destination, shortened) => {
+                    self.notice = describe_saved(&destination, shortened);
+                }
                 News::CutOut(id, cutout) => {
                     let cancelled = self.workers.is_cancelled();
                     self.cutting = None;
@@ -1503,6 +1612,8 @@ impl App {
 
         let missing = self.missing_for_pack();
         window.set_pack_ready(missing.is_none());
+        let all_ready = !self.stickers.is_empty() && self.all_finished().is_ok();
+        window.set_all_ready(all_ready);
         let notice = if self.notice.is_empty() {
             missing.unwrap_or_default()
         } else {
@@ -1685,6 +1796,15 @@ fn with_extension(path: &Path, extension: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_folder_never_exists() {
+        let parent = std::env::temp_dir().join("stickark-new-folder");
+        fs::create_dir_all(parent.join("Oguri")).unwrap();
+        assert_eq!(new_folder(&parent, "Oguri"), parent.join("Oguri 2"));
+        assert_eq!(new_folder(&parent, "Tamamo"), parent.join("Tamamo"));
+        fs::remove_dir_all(parent).unwrap();
+    }
 
     #[test]
     fn extension_is_added_only_when_missing() {

@@ -40,6 +40,12 @@ msgstr "Salvar este sticker…"
 msgid "Create the pack…"
 msgstr "Gerar pacote…"
 
+msgid "Save this sticker for Discord…"
+msgstr "Salvar este sticker para o Discord…"
+
+msgid "Save all for Discord…"
+msgstr "Salvar todos para o Discord…"
+
 # The preview
 msgid "Light"
 msgstr "Claro"
@@ -333,6 +339,15 @@ msgstr "Baixando {}, só desta vez (MB)"
 
 msgid "Saved to {}"
 msgstr "Salvo em {}"
+
+msgid "Saving for Discord…"
+msgstr "Salvando para o Discord…"
+
+msgid "Saved to {}. Discord takes at most 5 seconds, so only the start was used in: {}"
+msgstr "Salvo em {}. O Discord aceita no máximo 5 segundos, então só o começo foi usado em: {}"
+
+msgid "could not save {}"
+msgstr "não foi possível salvar {}"
 
 msgid "{} KB of 100"
 msgstr "{} KB de 100"

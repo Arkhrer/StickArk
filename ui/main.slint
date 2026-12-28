@@ -50,6 +50,7 @@ export component MainWindow inherits Window {
     in property <string> notice; // about the whole pack
     in property <bool> sticker-ready;
     in property <bool> pack-ready;
+    in property <bool> all-ready; // even if they are not enough for a pack
 
     callback new-project();
     callback open-project();
@@ -88,6 +89,8 @@ export component MainWindow inherits Window {
     callback pack-edited();
     callback save-sticker();
     callback save-pack();
+    callback save-for-discord();
+    callback save-all-for-discord();
     callback news-arrived();
     callback next-frame();
     callback save-session();
@@ -150,6 +153,20 @@ export component MainWindow inherits Window {
                 title: @tr("Create the pack…");
                 enabled: root.pack-ready;
                 activated => { root.save-pack(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Save this sticker for Discord…");
+                enabled: root.sticker-ready;
+                activated => { root.save-for-discord(); }
+            }
+
+            MenuItem {
+                title: @tr("Save all for Discord…");
+                enabled: root.all-ready;
+                activated => { root.save-all-for-discord(); }
             }
 
             MenuSeparator { }

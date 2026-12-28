@@ -5,8 +5,9 @@
 //! have to wait for the models. Each one does a single task at a time, and it
 //! is the window that decides which one is next.
 //!
-//! Pasting has a thread of its own, since what was copied comes from another
-//! program, which may take long to answer.
+//! Two things have a thread of their own: pasting, since what was copied comes
+//! from another program, which may take long to answer, and saving for Discord,
+//! which may take long with many animations.
 
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
@@ -21,6 +22,7 @@ use image::RgbaImage;
 
 use crate::cache::{self, Cache};
 use crate::clipboard::{self, Copied};
+use crate::discord;
 use crate::engine::{Processor, Report};
 use crate::entry::name_of;
 use crate::film::Film;
@@ -75,6 +77,9 @@ pub enum News {
     Extracted(String, Result<PathBuf>),
     /// The images that were copied, each with the name for its sticker.
     Pasted(Result<Vec<(String, PathBuf)>>),
+    /// Where stickers for Discord were saved, and which files lost the end of
+    /// the animation.
+    SavedForDiscord(PathBuf, Result<Vec<PathBuf>>),
     Progress(String),
     CutOut(i32, Result<Arc<Cutout>>),
     Dressed {
@@ -200,6 +205,23 @@ impl Workers {
     pub fn paste(&self, folder: PathBuf) {
         let tell = self.tell.clone();
         thread::spawn(move || tell(News::Pasted(attempt(|| paste(&folder)))));
+    }
+
+    /// Converts stickers and writes each one in its file, all inside
+    /// `destination`, or a single one that is `destination` itself.
+    pub fn save_for_discord(
+        &self,
+        destination: PathBuf,
+        stickers: Vec<(PathBuf, FinishedSticker)>,
+    ) {
+        let tell = self.tell.clone();
+        thread::spawn(move || {
+            let shortened = attempt(|| {
+                let files = discord::save_all(&stickers)?;
+                Ok(files.into_iter().map(Path::to_path_buf).collect())
+            });
+            tell(News::SavedForDiscord(destination, shortened));
+        });
     }
 
     pub fn dress(&self, id: i32, cutout: Arc<Cutout>, recipe: Recipe) {
