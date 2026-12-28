@@ -15,23 +15,27 @@ const MIN_WHITE: u8 = 245; // every channel of a white pixel is at least this
 const MAX_TINT: u8 = 14; // and the channels differ by at most this
 const MAX_WIDTH: f32 = 0.045; // of the image side; anything wider is not an outline
 const EDGE: f32 = 5.0; // how deep the blurred edge of the cutout goes
-const MIN_HALF_WIDTH: f32 = 5.0; // thinner strips are highlights, not outline
+/// Half of the width of what is certainly an outline. Thinner strips may be just
+/// highlights,
+const OUTLINE_HALF_WIDTH: f32 = 5.0;
+/// but not when it is known that there was an outline.
+const LEFTOVER_HALF_WIDTH: f32 = 2.0;
 
 /// The pixels of the white outline around `character`, or `None` without one.
 ///
 /// `certain` is for when the outline was already seen, in another frame of the
-/// same animation, and even a small piece of it counts.
+/// same animation, and even a small piece of it counts. It is the same when the
+/// image shows the outline outside the character: then the AI model has already
+/// left most of it out, and only pieces remain.
 pub fn find_white_outline(image: &RgbaImage, character: &Mask, certain: bool) -> Option<Mask> {
     let (width, height) = character.size();
     let max_width = (MAX_WIDTH * width.max(height) as f32).round() as u32;
+    let all_white = white_pixels(image);
+    let certain = certain || is_surrounded(&all_white, character, max_width);
 
     let outside = character.inverted();
     let edge = near(&outside, EDGE).and(character);
-    let white = Mask::from_fn(width, height, |x, y| {
-        let [r, g, b, _] = image.get_pixel(x, y).0;
-        let (darkest, lightest) = (r.min(g).min(b), r.max(g).max(b));
-        character.get(x, y) && darkest >= MIN_WHITE && lightest - darkest <= MAX_TINT
-    });
+    let white = all_white.and(character);
 
     // walk from the outside in, stepping only on white or on the blurred edge
     let steps = steps_from(&outside, &white.or(&edge), max_width);
@@ -46,23 +50,51 @@ pub fn find_white_outline(image: &RgbaImage, character: &Mask, certain: bool) ->
         strip = strip.without(&near(&beyond, max_width as f32));
     }
 
-    let not_strip = strip.inverted();
-    let depth = distance_to(&not_strip, MIN_HALF_WIDTH as u32 + 1);
-    let strip = keep_regions(&strip, Neighbors::SidesAndCorners, |region| {
-        region
-            .iter()
-            .any(|&(x, y)| depth.get(x, y) >= MIN_HALF_WIDTH)
-    });
+    let depth = distance_to(&strip.inverted(), OUTLINE_HALF_WIDTH as u32 + 1);
+    let pieces = |half_width: f32| {
+        keep_regions(&strip, Neighbors::SidesAndCorners, |region| {
+            region.iter().any(|&(x, y)| depth.get(x, y) >= half_width)
+        })
+    };
+    let thick = pieces(OUTLINE_HALF_WIDTH);
 
     // an outline follows a good part of the border; a highlight does not
     let border = near(&outside, 1.0).and(character);
-    let covered = border.and(&near(&strip, 8.0)).count();
-    let convincing = covered * 4 >= border.count() && strip.count() >= covered * 6;
-    if !strip.any() || !(certain || convincing) {
+    let covered = border.and(&near(&thick, 8.0)).count();
+    let convincing = thick.any() && covered * 4 >= border.count() && thick.count() >= covered * 6;
+    if !certain && !convincing {
         return None;
     }
-    let with_edge = near(&strip, 6.0).and(&strip.or(&edge));
-    Some(with_edge.or(&near(&strip, 2.0).and(character)))
+    let mut outline = near(&thick, 6.0)
+        .and(&thick.or(&edge))
+        .or(&near(&thick, 2.0).and(character));
+    if certain {
+        let thin = pieces(LEFTOVER_HALF_WIDTH).without(&thick);
+        outline = outline.or(&near(&thin, 1.5).and(character));
+    }
+    outline.any().then_some(outline)
+}
+
+fn white_pixels(image: &RgbaImage) -> Mask {
+    Mask::from_fn(image.width(), image.height(), |x, y| {
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        let (darkest, lightest) = (r.min(g).min(b), r.max(g).max(b));
+        darkest >= MIN_WHITE && lightest - darkest <= MAX_TINT
+    })
+}
+
+/// Whether there is white right outside the character, and something else a
+/// little farther. If it is white there too, it is just a white background.
+fn is_surrounded(white: &Mask, character: &Mask, max_width: u32) -> bool {
+    let max_width = max_width as f32;
+    let distance = distance_to(character, (max_width * 1.5) as u32);
+    let share_of_white = |from: f32, to: f32| {
+        let ring = distance.map(|distance| distance > from && distance <= to);
+        ring.and(white).count() as f32 / ring.count().max(1) as f32
+    };
+    let close = share_of_white(max_width * 0.05, max_width * 0.15);
+    let farther = share_of_white(max_width, max_width * 1.5);
+    close >= 0.7 && farther <= close / 2.0
 }
 
 /// How many steps it takes to reach each pixel from `start`, walking only on
@@ -138,6 +170,39 @@ mod tests {
     #[test]
     fn light_clothes_are_not_an_outline() {
         let (image, character) = square(60); // too wide
+        assert!(find_white_outline(&image, &character, false).is_none());
+    }
+
+    /// A red square inside a white one, on blue. The model left the outline out,
+    /// except for a thin piece on the left.
+    fn leftovers(background: [u8; 4]) -> (RgbaImage, Mask) {
+        let within = |x, y, from: u32, to: u32| (from..to).contains(&x) && (from..to).contains(&y);
+        let image = RgbaImage::from_fn(400, 400, |x, y| {
+            if within(x, y, 100, 300) {
+                Rgba([200, 30, 30, 255])
+            } else if within(x, y, 88, 312) {
+                Rgba([255; 4])
+            } else {
+                Rgba(background)
+            }
+        });
+        let character = Mask::from_fn(400, 400, |x, y| {
+            within(x, y, 100, 300) || ((94..100).contains(&x) && (150..180).contains(&y))
+        });
+        (image, character)
+    }
+
+    #[test]
+    fn finds_pieces_when_the_outline_is_outside() {
+        let (image, character) = leftovers([60, 90, 200, 255]);
+        let outline = find_white_outline(&image, &character, false).unwrap();
+        assert!(outline.get(97, 165));
+        assert!(!outline.get(110, 165));
+    }
+
+    #[test]
+    fn a_white_background_is_not_an_outline() {
+        let (image, character) = leftovers([255; 4]);
         assert!(find_white_outline(&image, &character, false).is_none());
     }
 }

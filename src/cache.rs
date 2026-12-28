@@ -19,7 +19,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 /// Change this when the same options start to give another result, so that the
 /// old files are ignored.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// When the folder gets larger than this, the files unused for the longest time
 /// are deleted. In bytes.
 const LIMIT: u64 = 1_000_000_000;
