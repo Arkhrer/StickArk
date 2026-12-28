@@ -18,6 +18,7 @@ use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 
 use crate::color::{read_color, write_color};
 use crate::correction::{Canvas, Correction, Stroke};
+use crate::engine::Processor;
 use crate::entry::{Sticker, from_slint_color, name_of, to_choices, to_slint, to_slint_color};
 use crate::language::{self, decimal, tr, tr_with};
 use crate::maker::{Cutout, Options, Timing};
@@ -1108,7 +1109,8 @@ impl App {
             && let Some(sticker) = self.first_that(Sticker::needs_cutout)
         {
             let (id, file, recipe) = (sticker.id, sticker.file.clone(), sticker.recipe.clone());
-            self.workers.cut_out(id, file, recipe);
+            self.workers
+                .cut_out(id, file, recipe, Processor::GraphicsCard);
             self.cutting = Some(id);
             self.progress = tr("Starting…").to_string();
         }

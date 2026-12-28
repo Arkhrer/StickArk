@@ -358,6 +358,18 @@ impl Maker {
         self
     }
 
+    /// Changes where the models run. The same choice again does nothing, or it
+    /// would go back to a graphics card that has already failed.
+    pub fn use_processor(&mut self, processor: Processor) {
+        if processor == self.processor {
+            return;
+        }
+        self.processor = processor;
+        if let Some(engine) = &mut self.engine {
+            engine.use_processor(processor);
+        }
+    }
+
     /// Makes one sticker from each source, in the same order.
     pub fn make(
         &mut self,

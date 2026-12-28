@@ -40,16 +40,22 @@ impl Engine {
         let environment = ort::init().with_telemetry(false).build()?;
         environment.set_log_level(LogLevel::Fatal); // errors are reported here
 
-        let mut processor = preferred;
-        if processor == Processor::GraphicsCard && !has_graphics_card() {
-            eprintln!("No graphics card found; using the CPU, which is slower.");
-            processor = Processor::Cpu;
-        }
-        Ok(Self {
+        let mut engine = Self {
             environment,
-            processor,
+            processor: Processor::Cpu,
             report,
-        })
+        };
+        engine.use_processor(preferred);
+        Ok(engine)
+    }
+
+    /// Changes where the next models run.
+    pub fn use_processor(&mut self, preferred: Processor) {
+        self.processor = preferred;
+        if preferred == Processor::GraphicsCard && !has_graphics_card() {
+            eprintln!("No graphics card found; using the CPU, which is slower.");
+            self.processor = Processor::Cpu;
+        }
     }
 
     /// Loads a model to be used any number of times with inputs of one size:

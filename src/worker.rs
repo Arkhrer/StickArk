@@ -35,6 +35,7 @@ struct CutTask {
     id: i32,
     file: PathBuf,
     recipe: Recipe,
+    processor: Processor,
 }
 
 enum QuickTask {
@@ -136,10 +137,15 @@ impl Workers {
     }
 
     /// Makes a cutout. Wait for its `News::CutOut` before asking for another.
-    pub fn cut_out(&self, id: i32, file: PathBuf, recipe: Recipe) {
+    pub fn cut_out(&self, id: i32, file: PathBuf, recipe: Recipe, processor: Processor) {
         self.cancel.store(false, Ordering::Relaxed);
         // sending only fails if the thread is gone, and then nobody is waiting
-        let _ = self.cut.send(CutTask { id, file, recipe });
+        let _ = self.cut.send(CutTask {
+            id,
+            file,
+            recipe,
+            processor,
+        });
     }
 
     /// Interrupts the current cutout as soon as possible.
@@ -212,7 +218,14 @@ fn run_models(
     });
     let cache = Cache::open();
     let mut maker = Maker::new(Processor::GraphicsCard, report).with_cache(Cache::open());
-    for CutTask { id, file, recipe } in tasks {
+    for CutTask {
+        id,
+        file,
+        recipe,
+        processor,
+    } in tasks
+    {
+        maker.use_processor(processor);
         let cutout = attempt(|| maker.cut_out(Source::open(&file)?, &recipe));
         if let (Some(cache), Ok(cutout)) = (&cache, &cutout) {
             cache.store(&recipe.cutout_key(), cutout);
@@ -338,7 +351,7 @@ mod tests {
             style: Style::default(),
             correction: None,
         };
-        workers.cut_out(7, "missing.png".into(), recipe);
+        workers.cut_out(7, "missing.png".into(), recipe, Processor::Cpu);
 
         let wait = || news.recv_timeout(Duration::from_secs(10)).unwrap();
         for item in [wait(), wait()] {
