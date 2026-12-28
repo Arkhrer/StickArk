@@ -27,7 +27,7 @@ use crate::film::Film;
 use crate::language::tr;
 use crate::maker::{Cutout, Maker, Recipe, Source};
 use crate::pack::FinishedSticker;
-use crate::session::{keep_image, keep_new_image};
+use crate::project::{keep_image, keep_new_image};
 use crate::strip::Strip;
 use crate::timing::frame_index;
 

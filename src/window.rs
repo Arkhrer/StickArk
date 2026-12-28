@@ -24,7 +24,8 @@ use crate::language::{self, decimal, tr, tr_with};
 use crate::maker::{Cutout, Options, Timing};
 use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::player::{PartPlayer, Player, StickerPlayer};
-use crate::session::{SavedSticker, Session, Storage, correction_name, keep_correction};
+use crate::project::{Project, SavedSticker, correction_name, keep_correction};
+use crate::session::{Session, Storage};
 use crate::settings;
 use crate::sticker::Style;
 use crate::strip::Strip;
@@ -335,6 +336,8 @@ struct App {
     to_open: VecDeque<Pending>,
     opening: Option<Pending>,
 
+    /// Where the images and the corrections are kept.
+    images: PathBuf,
     /// `None` if this window is not to be remembered.
     storage: Option<Storage>,
     last_saved: Session,
@@ -387,6 +390,7 @@ impl App {
             news,
             to_open: VecDeque::new(),
             opening: None,
+            images: std::env::temp_dir().join("stickark-images"),
             storage: None,
             last_saved: Session::default(),
             save_timer: Timer::default(),
@@ -414,30 +418,30 @@ impl App {
 
     /// Adds what was copied in another program.
     fn paste(&mut self) {
-        self.workers.paste(self.folder_for_images());
-    }
-
-    /// Where to put an image that is not a file yet.
-    fn folder_for_images(&self) -> PathBuf {
-        let storage = self.storage.as_ref();
-        storage.map_or_else(std::env::temp_dir, Storage::images)
+        self.workers.paste(self.images.clone());
     }
 
     /// Brings back the last session.
     fn restore(&mut self) {
         let loaded = Storage::open().and_then(|storage| {
             let storage = self.storage.insert(storage);
+            self.images = storage.images();
             let session = storage.load()?;
             storage.delete_unused(&session)?;
             Ok(session)
         });
         let session = match loaded {
             Ok(session) => session,
-            Err(error) => return self.say(format!("{error:#}")),
+            Err(error) => {
+                // without a session, the folder may not be there either
+                let _ = fs::create_dir_all(&self.images);
+                return self.say(format!("{error:#}"));
+            }
         };
-        self.title = session.title.clone();
-        self.author = session.author.clone();
-        let stickers = session.stickers.iter().enumerate();
+        let project = &session.project;
+        self.title = project.title.clone();
+        self.author = project.author.clone();
+        let stickers = project.stickers.iter().enumerate();
         self.to_open
             .extend(stickers.map(|(index, sticker)| Pending {
                 image: PendingImage::Saved(sticker.clone()),
@@ -448,8 +452,8 @@ impl App {
         self.show_all();
     }
 
-    /// The session as it is now, with what is still being opened.
-    fn session(&self) -> Session {
+    /// The project as it is now, with what is still being opened.
+    fn project(&self) -> Project {
         let opened = self.stickers.iter().map(|sticker| SavedSticker {
             image: sticker.file.file_name().unwrap_or_default().into(),
             name: sticker.name.clone(),
@@ -462,7 +466,7 @@ impl App {
             PendingImage::Saved(sticker) => Some(sticker.clone()),
             PendingImage::New { .. } => None,
         });
-        Session {
+        Project {
             title: self.title.clone(),
             author: self.author.clone(),
             stickers: opened.chain(pending).collect(),
@@ -473,19 +477,24 @@ impl App {
         let Some(storage) = &self.storage else {
             return;
         };
-        let session = self.session();
+        let session = Session {
+            project: self.project(),
+        };
         if session == self.last_saved {
             return;
         }
-        let images = storage.images();
-        let corrections = self.stickers.iter();
-        let kept = corrections
-            .filter_map(|sticker| sticker.recipe.correction.as_deref())
-            .try_for_each(|correction| keep_correction(&images, correction));
+        let kept = self.keep_corrections();
         match kept.and_then(|()| storage.save(&session)) {
             Ok(()) => self.last_saved = session,
             Err(error) => self.notice = format!("{}: {error:#}", tr("could not save the session")),
         }
+    }
+
+    fn keep_corrections(&self) -> Result<()> {
+        self.stickers
+            .iter()
+            .filter_map(|sticker| sticker.recipe.correction.as_deref())
+            .try_for_each(|correction| keep_correction(&self.images, correction))
     }
 
     /// Saves the session in a moment, together with what else changes until then.
@@ -827,9 +836,8 @@ impl App {
             None => strip.part(&sticker.recipe.options.timing).0,
         };
         let name = format!("{} {}", sticker.name, strip.frame_at(moment) + 1);
-        let folder = self.folder_for_images();
         self.workers
-            .extract(sticker.file.clone(), moment, folder, name);
+            .extract(sticker.file.clone(), moment, self.images.clone(), name);
     }
 
     fn pause(&mut self, paused: bool) {
@@ -1046,8 +1054,7 @@ impl App {
     }
 
     fn read_correction(&self, file: &Path) -> Result<Correction> {
-        let storage = self.storage.as_ref().context(tr("there is no session"))?;
-        fs::read(storage.images().join(file))
+        fs::read(self.images.join(file))
             .map_err(anyhow::Error::from)
             .and_then(|file| Correction::from_png(&file))
             .context(tr("could not read a correction"))
@@ -1196,12 +1203,13 @@ impl App {
             return;
         }
         if let Some(pending) = self.to_open.pop_front() {
-            let images = self.storage.as_ref().map(Storage::images);
-            match (&pending.image, images) {
-                (PendingImage::New { file, .. }, images) => self.workers.open(file.clone(), images),
-                (PendingImage::Saved(sticker), images) => {
-                    let file = images.unwrap_or_default().join(&sticker.image);
-                    self.workers.open(file, None); // it is already there
+            match &pending.image {
+                PendingImage::New { file, .. } => {
+                    self.workers.open(file.clone(), Some(self.images.clone()));
+                }
+                // it is already there
+                PendingImage::Saved(sticker) => {
+                    self.workers.open(self.images.join(&sticker.image), None);
                 }
             }
             self.opening = Some(pending);

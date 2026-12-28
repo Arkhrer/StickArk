@@ -27,6 +27,7 @@ mod palette;
 mod picture;
 mod player;
 mod prepare;
+mod project;
 mod regions;
 mod rescue;
 mod restore;

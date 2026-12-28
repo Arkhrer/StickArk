@@ -438,9 +438,6 @@ msgstr "não consegui salvar as opções"
 msgid "could not save the session"
 msgstr "não consegui salvar a sessão"
 
-msgid "there is no session"
-msgstr "não há sessão"
-
 msgid "could not read a correction"
 msgstr "não consegui ler uma correção"
 
