@@ -7,7 +7,7 @@
 use image::RgbaImage;
 
 use crate::distance::near;
-use crate::grid::{Grid, Mask};
+use crate::grid::Mask;
 use crate::palette::Palette;
 use crate::white_outline::steps_from;
 
@@ -26,24 +26,35 @@ const GAP_DEPTH: u32 = 6;
 /// The frame must still have the colors of the background, hidden in the
 /// transparent part.
 pub fn trim_leftovers(frame: &mut RgbaImage, palette: &Palette) {
-    let (width, height) = frame.dimensions();
-    let alpha = Grid::from_fn(width, height, |x, y| {
-        frame.get_pixel(x, y)[3] as f32 / 255.0
+    let empty = Mask::from_fn(frame.width(), frame.height(), |x, y| {
+        frame.get_pixel(x, y)[3] < 128
     });
-    let empty = alpha.map(|alpha| alpha < 0.5);
     let reached = reach(frame, &empty, palette);
-    let leftover = reached.and(&alpha.map(|alpha| alpha > 0.02));
-    if !leftover.any() {
+    erase(frame, &reached);
+}
+
+/// Makes an area transparent, with soft edges next to what stays.
+pub fn erase(frame: &mut RgbaImage, area: &Mask) {
+    let alpha_at = |x, y| frame.get_pixel(x, y)[3];
+    let (width, height) = frame.dimensions();
+    let visible = Mask::from_fn(width, height, |x, y| area.get(x, y) && alpha_at(x, y) > 5);
+    if !visible.any() {
         return;
     }
 
     // one pixel more where something solid came out, since its edge is mixed too
-    let edge = near(&leftover.without(&empty), 1.0);
-    let keep = reached.or(&edge).inverted().to_opacity().blur(1.0);
-    let around = near(&leftover, 3.0);
+    let solid = Mask::from_fn(width, height, |x, y| {
+        area.get(x, y) && alpha_at(x, y) >= 128
+    });
+    let keep = area
+        .or(&near(&solid, 1.0))
+        .inverted()
+        .to_opacity()
+        .blur(1.0);
+    let around = near(&visible, 3.0);
     for (x, y, pixel) in frame.enumerate_pixels_mut() {
         let keep = keep.get(x, y);
-        if reached.get(x, y) && keep < 0.5 {
+        if area.get(x, y) && keep < 0.5 {
             pixel[3] = 0;
         } else if around.get(x, y) {
             pixel[3] = pixel[3].min((keep * 255.0).round() as u8);

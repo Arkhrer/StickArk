@@ -12,6 +12,7 @@ mod film;
 mod fit;
 mod flow;
 mod fringes;
+mod gaps;
 mod grid;
 mod leftovers;
 mod maker;
