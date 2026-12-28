@@ -1,9 +1,11 @@
-use slint_build::CompilerConfiguration;
+use slint_build::{CompilerConfiguration, DefaultTranslationContext};
 
 fn main() {
     let config = CompilerConfiguration::new()
         .with_style("fluent".to_string()) // the same look on every system
-        .with_edition((1, 19));
+        .with_edition((1, 19))
+        .with_bundled_translations("lang")
+        .with_default_translation_context(DefaultTranslationContext::None);
     slint_build::compile_with_config("ui/main.slint", config).expect("the interface has an error");
 
     // look for libwebgpu_dawn.so beside the program, wherever it is installed
