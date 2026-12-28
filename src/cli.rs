@@ -137,6 +137,7 @@ fn save_pack(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
         .map(|input| Source::open(input))
         .collect::<Result<_>>()?;
     let stickers = make(args, sources)?;
+    let stickers: Vec<&FinishedSticker> = stickers.iter().collect();
     File::create(output)
         .map_err(Into::into)
         .and_then(|file| write_pack(file, &info, &stickers))

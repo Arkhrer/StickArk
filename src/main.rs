@@ -14,6 +14,7 @@ mod outline;
 mod pack;
 mod paint;
 mod picture;
+mod player;
 mod prepare;
 mod regions;
 mod restore;

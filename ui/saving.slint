@@ -1,0 +1,50 @@
+import { Button, LineEdit, Palette } from "std-widgets.slint";
+
+/// The bar at the bottom: names the pack and saves it.
+export component SavingBar inherits HorizontalLayout {
+    in-out property <string> title;
+    in-out property <string> author;
+    in property <string> notice;
+    in property <bool> sticker-ready;
+    in property <bool> pack-ready;
+    callback edited();
+    callback save-sticker();
+    callback save-pack();
+
+    spacing: 8px;
+
+    LineEdit {
+        width: 200px;
+        placeholder-text: @tr("Name of the pack");
+        text <=> root.title;
+        edited => { root.edited(); }
+    }
+
+    LineEdit {
+        width: 160px;
+        placeholder-text: @tr("Author");
+        text <=> root.author;
+        edited => { root.edited(); }
+    }
+
+    Text {
+        text: root.notice;
+        color: Palette.foreground;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+
+    Button {
+        text: @tr("Save this sticker…");
+        enabled: root.sticker-ready;
+        clicked => { root.save-sticker(); }
+    }
+
+    Button {
+        text: @tr("Create the pack…");
+        primary: true;
+        enabled: root.pack-ready;
+        clicked => { root.save-pack(); }
+    }
+}

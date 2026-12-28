@@ -1,7 +1,8 @@
-import { Palette, VerticalBox } from "std-widgets.slint";
+import { VerticalBox } from "std-widgets.slint";
 import { Item, Status, StickerList } from "list.slint";
 import { Choices, OptionsPanel } from "options.slint";
 import { Preview } from "preview.slint";
+import { SavingBar } from "saving.slint";
 
 export component MainWindow inherits Window {
     in property <[Item]> items;
@@ -14,7 +15,11 @@ export component MainWindow inherits Window {
     in property <string> details;
     in property <bool> has-background;
     in-out property <Choices> choices;
-    in property <string> notice; // about the whole program
+    in-out property <string> pack-title;
+    in-out property <string> author;
+    in property <string> notice; // about the whole pack
+    in property <bool> sticker-ready;
+    in property <bool> pack-ready;
 
     callback add();
     callback remove();
@@ -23,7 +28,11 @@ export component MainWindow inherits Window {
     callback edited();
     callback use-style-on-all();
     callback reset-style();
+    callback pack-edited();
+    callback save-sticker();
+    callback save-pack();
     callback news-arrived();
+    callback next-frame();
 
     title: "StickArk";
     preferred-width: 1100px;
@@ -81,10 +90,15 @@ export component MainWindow inherits Window {
                 }
             }
 
-            if root.notice != "": Text {
-                text: root.notice;
-                color: Palette.foreground;
-                wrap: word-wrap;
+            SavingBar {
+                title <=> root.pack-title;
+                author <=> root.author;
+                notice: root.notice;
+                sticker-ready: root.sticker-ready;
+                pack-ready: root.pack-ready;
+                edited => { root.pack-edited(); }
+                save-sticker => { root.save-sticker(); }
+                save-pack => { root.save-pack(); }
             }
         }
     }

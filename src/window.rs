@@ -3,20 +3,26 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use std::time::Instant;
 
-use anyhow::Result;
-use image::{RgbaImage, imageops};
+use anyhow::{Context, Result, ensure};
+use image::{ImageFormat, RgbaImage, imageops};
 use rfd::AsyncFileDialog;
-use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{
+    ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
+};
 
 use crate::background::Method;
 use crate::maker::{Cutout, Options};
-use crate::pack::FinishedSticker;
+use crate::pack::{FinishedSticker, PackInfo, write_pack};
 use crate::picture::Treatment;
+use crate::player::Player;
 use crate::sticker::Style;
 use crate::worker::{News, Opened, Workers};
 
@@ -44,7 +50,17 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_edited(action(App::apply_choices));
     window.on_use_style_on_all(action(App::use_style_on_all));
     window.on_reset_style(action(App::reset_style));
+    window.on_pack_edited(action(App::read_pack_names));
     window.on_news_arrived(action(App::read_news));
+    window.on_next_frame(action(App::play_next_frame));
+    window.on_save_sticker({
+        let app = app.clone();
+        move || save(app.clone(), App::sticker_to_save)
+    });
+    window.on_save_pack({
+        let app = app.clone();
+        move || save(app.clone(), App::pack_to_save)
+    });
     window.on_add({
         let app = app.clone();
         move || choose_images(app.clone())
@@ -73,6 +89,40 @@ fn choose_images(app: Rc<RefCell<App>>) {
     slint::spawn_local(task).expect("the window is running");
 }
 
+/// A file ready to be saved, wherever the person chooses.
+struct Document {
+    name: String,
+    extension: &'static str,
+    content: Vec<u8>,
+}
+
+/// Asks where to save what `prepare` returns, and saves it.
+fn save(app: Rc<RefCell<App>>, prepare: fn(&App) -> Result<Document>) {
+    let prepared = prepare(&app.borrow());
+    let document = match prepared {
+        Ok(document) => document,
+        Err(error) => {
+            app.borrow_mut().say(format!("{error:#}"));
+            return;
+        }
+    };
+    let extension = document.extension;
+    let dialog = AsyncFileDialog::new()
+        .add_filter(extension, &[extension])
+        .set_file_name(format!("{}.{extension}", document.name));
+    let task = async move {
+        if let Some(file) = dialog.save_file().await {
+            let path = with_extension(file.path(), extension);
+            app.borrow_mut()
+                .say(match fs::write(&path, &document.content) {
+                    Ok(()) => format!("Saved to {}", path.display()),
+                    Err(error) => format!("Could not save {}: {error}", path.display()),
+                });
+        }
+    };
+    slint::spawn_local(task).expect("the window is running");
+}
+
 struct Sticker {
     id: i32,
     file: PathBuf,
@@ -88,6 +138,8 @@ struct Sticker {
     cutout: Option<Arc<Cutout>>,
     /// The style may already be another one; see `ready`.
     finished: Option<(Style, FinishedSticker)>,
+    /// How many times it was finished.
+    version: u32,
     problem: Option<String>,
 }
 
@@ -107,6 +159,7 @@ impl Sticker {
             style: Style::default(),
             cutout: None,
             finished: None,
+            version: 0,
             problem: None,
         }
     }
@@ -174,8 +227,12 @@ impl Sticker {
             Ok(sticker) => {
                 self.thumbnail = thumbnail(&sticker.image);
                 // the real file, so that what you see is what WhatsApp gets
-                self.picture = Image::load_from_data(&sticker.file, Some("webp"))
-                    .unwrap_or_else(|_| to_slint(&sticker.image));
+                let file = image::load_from_memory_with_format(&sticker.file, ImageFormat::WebP);
+                self.picture = match file {
+                    Ok(image) => to_slint(&image.into_rgba8()),
+                    Err(_) => to_slint(&sticker.image),
+                };
+                self.version += 1;
                 self.finished = Some((style, sticker));
             }
             Err(error) => self.problem = Some(format!("{error:#}")),
@@ -201,6 +258,13 @@ fn to_choices(options: &Options, style: &Style, has_background: bool) -> Choices
     }
 }
 
+/// The animation in the preview.
+struct Playing {
+    id: i32,
+    version: u32,
+    player: Player,
+}
+
 /// Everything the window knows.
 struct App {
     window: slint::Weak<MainWindow>,
@@ -209,7 +273,12 @@ struct App {
     next_id: i32,
     animated_tab: bool,
     selected: Option<i32>,
+    /// One title for the still pack and another for the animated one.
+    titles: [String; 2],
+    author: String,
     notice: String,
+    playing: Option<Playing>,
+    timer: Timer,
 
     workers: Workers,
     news: Receiver<News>,
@@ -247,7 +316,11 @@ impl App {
             next_id: 0,
             animated_tab: false,
             selected: None,
+            titles: Default::default(),
+            author: String::new(),
             notice: String::new(),
+            playing: None,
+            timer: Timer::default(),
             workers,
             news,
             to_open: VecDeque::new(),
@@ -287,7 +360,7 @@ impl App {
     fn select(&mut self, id: i32) {
         self.selected = Some(id);
         self.notice.clear();
-        self.show_selected();
+        self.show_all();
     }
 
     fn show_tab(&mut self, animated: bool) {
@@ -339,6 +412,119 @@ impl App {
         }
         self.give_work();
         self.show_all();
+    }
+
+    fn read_pack_names(&mut self) {
+        if let Some(window) = self.window.upgrade() {
+            self.titles[usize::from(self.animated_tab)] = window.get_pack_title().into();
+            self.author = window.get_author().into();
+        }
+        self.notice.clear();
+        self.show_pack();
+    }
+
+    fn say(&mut self, notice: String) {
+        self.notice = notice;
+        self.show_pack();
+    }
+
+    fn sticker_to_save(&self) -> Result<Document> {
+        let selected = self
+            .in_tab()
+            .find(|sticker| Some(sticker.id) == self.selected);
+        let sticker = selected.context("no sticker is selected")?;
+        let finished = sticker.ready().context("the sticker is not ready yet")?;
+        Ok(Document {
+            name: sticker.name.clone(),
+            extension: "webp",
+            content: finished.file.clone(),
+        })
+    }
+
+    /// What keeps the current tab from becoming a pack, if anything.
+    fn missing_for_pack(&self) -> Option<String> {
+        if self.in_tab().next().is_none() {
+            return Some(String::new());
+        }
+        self.check_pack().err().map(|error| format!("{error:#}"))
+    }
+
+    /// The information and the stickers of the pack, if it is complete.
+    fn check_pack(&self) -> Result<(PackInfo, Vec<&FinishedSticker>)> {
+        let title = &self.titles[usize::from(self.animated_tab)];
+        let info = PackInfo::new(title, &self.author, self.in_tab().count())?;
+        ensure!(
+            self.in_tab().all(|sticker| sticker.problem.is_none()),
+            "fix or remove the sticker that failed"
+        );
+        let stickers: Option<Vec<_>> = self.in_tab().map(Sticker::ready).collect();
+        Ok((info, stickers.context("some stickers are not ready yet")?))
+    }
+
+    fn pack_to_save(&self) -> Result<Document> {
+        let (info, stickers) = self.check_pack()?;
+        let mut file = Cursor::new(Vec::new());
+        write_pack(&mut file, &info, &stickers)?;
+        Ok(Document {
+            name: info.file_name(),
+            extension: "wastickers",
+            content: file.into_inner(),
+        })
+    }
+
+    fn is_playing(&self, sticker: &Sticker) -> bool {
+        self.playing
+            .as_ref()
+            .is_some_and(|playing| (playing.id, playing.version) == (sticker.id, sticker.version))
+    }
+
+    /// Plays the selected sticker, if it is animated and not playing already.
+    fn update_player(&mut self) {
+        let selected = self
+            .in_tab()
+            .find(|sticker| Some(sticker.id) == self.selected);
+        let Some(sticker) = selected else {
+            return self.stop_playing();
+        };
+        let Some((_, finished)) = &sticker.finished else {
+            return self.stop_playing();
+        };
+        if finished.animation.is_none() {
+            return self.stop_playing();
+        }
+        if !self.is_playing(sticker) {
+            let playing = Player::new(finished.file.clone()).map(|player| Playing {
+                id: sticker.id,
+                version: sticker.version,
+                player,
+            });
+            self.playing = playing;
+            self.play_next_frame();
+        }
+    }
+
+    fn stop_playing(&mut self) {
+        self.playing = None;
+        self.timer.stop();
+    }
+
+    fn play_next_frame(&mut self) {
+        let start = Instant::now();
+        let Some((image, duration)) = self.playing.as_mut().and_then(|p| p.player.next_frame())
+        else {
+            return self.stop_playing();
+        };
+        if let Some(window) = self.window.upgrade() {
+            window.set_picture(to_slint(&image));
+        }
+        // decoding also takes time, and it cannot make the animation slower
+        let wait = duration.saturating_sub(start.elapsed());
+        let weak = self.window.clone();
+        self.timer.start(TimerMode::SingleShot, wait, move || {
+            if let Some(window) = weak.upgrade() {
+                window.invoke_next_frame();
+            }
+        });
     }
 
     /// Reads what the threads left in the queue.
@@ -437,9 +623,29 @@ impl App {
             .filter(|sticker| sticker.animated == self.animated_tab)
     }
 
-    fn show_all(&self) {
+    fn show_all(&mut self) {
+        self.update_player();
         self.show_list();
         self.show_selected();
+        self.show_pack();
+    }
+
+    /// The bar at the bottom, which also tells what is missing for a pack.
+    fn show_pack(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        window.set_pack_title(self.titles[usize::from(self.animated_tab)].as_str().into());
+        window.set_author(self.author.as_str().into());
+
+        let missing = self.missing_for_pack();
+        window.set_pack_ready(missing.is_none());
+        let notice = if self.notice.is_empty() {
+            missing.unwrap_or_default()
+        } else {
+            self.notice.clone()
+        };
+        window.set_notice(capitalize(&notice).into());
     }
 
     fn show_list(&self) {
@@ -493,7 +699,8 @@ impl App {
             .in_tab()
             .find(|sticker| Some(sticker.id) == self.selected);
         window.set_selected(selected.map_or(-1, |sticker| sticker.id));
-        window.set_notice(self.notice.as_str().into());
+        let ready = selected.is_some_and(|sticker| sticker.ready().is_some());
+        window.set_sticker_ready(ready);
         let Some(sticker) = selected else {
             window.set_picture(Image::default());
             window.set_message("".into());
@@ -512,11 +719,13 @@ impl App {
         } else {
             "" // the previous version stays there while the next one is made
         };
-        window.set_picture(sticker.picture.clone());
+        if !self.is_playing(sticker) {
+            window.set_picture(sticker.picture.clone());
+        }
         window.set_has_background(sticker.has_background);
         let choices = to_choices(&sticker.options, &sticker.style, sticker.has_background);
         window.set_choices(choices);
-        window.set_message(message.into());
+        window.set_message(capitalize(message).into());
         window.set_details(sticker.ready().map(describe).unwrap_or_default().into());
     }
 }
@@ -533,6 +742,29 @@ fn describe(sticker: &FinishedSticker) -> String {
             animation.quality
         ),
     }
+}
+
+/// Errors start in lower case, since they usually come after something else.
+fn capitalize(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// Some dialogs return the name exactly as typed, without the extension.
+fn with_extension(path: &Path, extension: &str) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|end| end.eq_ignore_ascii_case(extension))
+    {
+        return path.to_path_buf();
+    }
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".");
+    name.push(extension);
+    name.into()
 }
 
 fn name_of(file: &Path) -> String {
@@ -556,4 +788,35 @@ fn to_slint(image: &RgbaImage) -> Image {
         width,
         height,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_is_added_only_when_missing() {
+        let complete = |name: &str| with_extension(Path::new(name), "webp");
+        assert_eq!(complete("a/cat.webp"), Path::new("a/cat.webp"));
+        assert_eq!(complete("a/cat.WEBP"), Path::new("a/cat.WEBP"));
+        assert_eq!(complete("a/cat v1.5"), Path::new("a/cat v1.5.webp"));
+    }
+
+    #[test]
+    fn choices_survive_the_round_trip() {
+        let opened = Opened {
+            preview: RgbaImage::new(10, 10),
+            length: 5000,
+            has_background: true,
+        };
+        let mut sticker = Sticker::new(1, "cat.gif".into(), &opened);
+        let mut choices = to_choices(&sticker.options, &sticker.style, true);
+        choices.method = 2;
+        choices.outline = 20.0;
+        sticker.apply(&choices);
+
+        assert_eq!(sticker.options.treatment.method, Some(Method::Isnet));
+        assert!(sticker.options.timing.find_loop); // was not touched
+        assert_eq!(to_choices(&sticker.options, &sticker.style, true), choices);
+    }
 }

@@ -44,6 +44,12 @@ impl PackInfo {
             author: author.to_string(),
         })
     }
+
+    /// The title without what file systems refuse.
+    pub fn file_name(&self) -> String {
+        let forbidden = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+        self.title.replace(forbidden, "-")
+    }
 }
 
 /// A sticker ready for WhatsApp.
@@ -82,7 +88,7 @@ impl FinishedSticker {
 pub fn write_pack(
     destination: impl Write + Seek,
     info: &PackInfo,
-    stickers: &[FinishedSticker],
+    stickers: &[&FinishedSticker],
 ) -> Result<()> {
     let first = stickers.first().context("the pack is empty")?;
     let icon = encode_icon(&first.image)?;
@@ -130,7 +136,8 @@ mod tests {
         };
         let info = PackInfo::new(" Oguri ", "Ark", 3).unwrap();
         let mut file = Cursor::new(Vec::new());
-        write_pack(&mut file, &info, &[sticker(10), sticker(20), sticker(30)]).unwrap();
+        let stickers = [sticker(10), sticker(20), sticker(30)];
+        write_pack(&mut file, &info, &stickers.each_ref()).unwrap();
 
         let mut zip = ZipArchive::new(file).unwrap();
         let names: Vec<String> = zip
