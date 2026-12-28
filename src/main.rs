@@ -15,6 +15,7 @@ mod fringes;
 mod gaps;
 mod grid;
 mod leftovers;
+mod lookalikes;
 mod maker;
 mod models;
 mod outline;

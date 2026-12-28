@@ -57,7 +57,7 @@ pub fn open_gaps(frames: &mut [RgbaImage]) {
 }
 
 /// The color of the background, if it is the same almost everywhere.
-fn flat_background(frames: &[RgbaImage]) -> Option<[u8; 3]> {
+pub fn flat_background(frames: &[RgbaImage]) -> Option<[u8; 3]> {
     let outside: Vec<[u8; 3]> = frames
         .iter()
         .flat_map(|frame| frame.pixels().step_by(47)) // a sample is enough
@@ -76,7 +76,8 @@ fn flat_background(frames: &[RgbaImage]) -> Option<[u8; 3]> {
     (equal.count() * 20 >= outside.len() * 19).then_some(usual)
 }
 
-fn is_same(a: [u8; 3], b: [u8; 3]) -> bool {
+/// Whether the difference between two colors is too small to notice.
+pub fn is_same(a: [u8; 3], b: [u8; 3]) -> bool {
     a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= SAME_COLOR)
 }
 
