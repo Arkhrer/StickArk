@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
@@ -33,9 +35,13 @@ pub trait Cached: Sized {
     fn from_parts(parts: Parts) -> Result<Self>;
 }
 
+/// Copies of it share the same folder and the same switch.
+#[derive(Clone)]
 pub struct Cache {
     folder: PathBuf,
     limit: u64,
+    /// When off, nothing is read or written, but what is there stays.
+    on: Arc<AtomicBool>,
 }
 
 impl Cache {
@@ -46,10 +52,18 @@ impl Cache {
         Some(Self {
             folder,
             limit: LIMIT,
+            on: Arc::new(AtomicBool::new(true)),
         })
     }
 
+    pub fn turn_on(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
+    }
+
     pub fn load<T: Cached>(&self, key: &str) -> Option<T> {
+        if !self.on.load(Ordering::Relaxed) {
+            return None;
+        }
         let path = self.path(key);
         let parts = read(&path).ok()?;
         let value = T::from_parts(parts).ok()?;
@@ -61,6 +75,9 @@ impl Cache {
     }
 
     pub fn store<T: Cached>(&self, key: &str, value: &T) {
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
         let stored = value
             .to_parts()
             .and_then(|parts| write(&self.path(key), &parts))
@@ -154,7 +171,11 @@ mod tests {
     fn empty_cache(name: &str, limit: u64) -> Cache {
         let folder = std::env::temp_dir().join(format!("stickark-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        Cache { folder, limit }
+        Cache {
+            folder,
+            limit,
+            on: Arc::new(AtomicBool::new(true)),
+        }
     }
 
     #[test]
@@ -168,6 +189,21 @@ mod tests {
         // a damaged file is the same as no file
         fs::write(cache.path("one"), "not a zip").unwrap();
         assert_eq!(cache.load::<String>("one"), None);
+        fs::remove_dir_all(cache.folder).unwrap();
+    }
+
+    #[test]
+    fn turned_off_it_keeps_what_it_has_to_itself() {
+        let cache = empty_cache("off", LIMIT);
+        cache.store("one", &"first".to_string());
+        let copy = cache.clone(); // as in another thread
+        cache.turn_on(false);
+        assert_eq!(copy.load::<String>("one"), None);
+        copy.store("two", &"second".to_string());
+
+        cache.turn_on(true);
+        assert!(copy.load::<String>("one").is_some());
+        assert_eq!(copy.load::<String>("two"), None);
         fs::remove_dir_all(cache.folder).unwrap();
     }
 

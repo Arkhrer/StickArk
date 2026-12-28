@@ -107,6 +107,7 @@ pub struct Workers {
     cut: Sender<CutTask>,
     quick: Sender<QuickTask>,
     cancel: Arc<AtomicBool>,
+    cache: Option<Cache>,
     tell: Arc<dyn Fn(News) + Send + Sync>,
 }
 
@@ -119,20 +120,29 @@ impl Workers {
         let cancel = Arc::new(AtomicBool::new(false));
         let (cut, cut_tasks) = mpsc::channel();
         let (quick, quick_tasks) = mpsc::channel();
+        let cache = Cache::open();
 
         thread::spawn({
-            let (tell, cancel) = (tell.clone(), cancel.clone());
-            move || run_models(cut_tasks, cancel, tell)
+            let (tell, cancel, cache) = (tell.clone(), cancel.clone(), cache.clone());
+            move || run_models(cut_tasks, cancel, cache, tell)
         });
         thread::spawn({
-            let tell = tell.clone();
-            move || run_quick_tasks(quick_tasks, tell)
+            let (tell, cache) = (tell.clone(), cache.clone());
+            move || run_quick_tasks(quick_tasks, cache, tell)
         });
         Self {
             cut,
             quick,
             cancel,
+            cache,
             tell,
+        }
+    }
+
+    /// Whether to keep the results on disk, from the next task on.
+    pub fn use_cache(&self, on: bool) {
+        if let Some(cache) = &self.cache {
+            cache.turn_on(on);
         }
     }
 
@@ -200,6 +210,7 @@ impl Workers {
 fn run_models(
     tasks: Receiver<CutTask>,
     cancel: Arc<AtomicBool>,
+    cache: Option<Cache>,
     tell: Arc<impl Fn(News) + Send + Sync + 'static>,
 ) {
     let report: Report = Arc::new({
@@ -216,8 +227,7 @@ fn run_models(
             Ok(())
         }
     });
-    let cache = Cache::open();
-    let mut maker = Maker::new(Processor::GraphicsCard, report).with_cache(Cache::open());
+    let mut maker = Maker::new(Processor::GraphicsCard, report).with_cache(cache.clone());
     for CutTask {
         id,
         file,
@@ -234,8 +244,7 @@ fn run_models(
     }
 }
 
-fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
-    let cache = Cache::open();
+fn run_quick_tasks(tasks: Receiver<QuickTask>, cache: Option<Cache>, tell: Arc<impl Fn(News)>) {
     for task in tasks {
         tell(match task {
             QuickTask::Open { file, keep_in } => {

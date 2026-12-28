@@ -336,6 +336,7 @@ impl App {
                 let _ = weak.upgrade_in_event_loop(|window| window.invoke_news_arrived());
             }
         });
+        workers.use_cache(!settings.no_cache);
         Self {
             window: window.as_weak(),
             items,
@@ -579,6 +580,7 @@ impl App {
         if let Err(error) = applied.and_then(|()| settings::save(&settings)) {
             self.notice = format!("{}: {error:#}", tr("could not save the settings"));
         }
+        self.workers.use_cache(!settings.no_cache);
         self.settings = settings;
         self.show_all(); // to write the messages again
     }
@@ -970,10 +972,12 @@ impl App {
     }
 
     /// Only the selected sticker keeps its cutout, since a change there must be
-    /// seen at once. The others read theirs from the cache if needed.
+    /// seen at once. The others read theirs from the cache if needed. Without
+    /// it, still ones also stay; animations are too large for that.
     fn save_memory(&mut self) {
         for sticker in &mut self.stickers {
-            if Some(sticker.id) != self.selected {
+            let kept = self.settings.no_cache && !sticker.animated;
+            if Some(sticker.id) != self.selected && !kept {
                 sticker.save_memory();
             }
         }
