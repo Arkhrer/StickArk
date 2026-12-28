@@ -159,7 +159,8 @@ pub fn find_loop(samples: &[&RgbImage], durations: &[u32], longest: u32) -> (u32
         .into_par_iter()
         .flat_map_iter(|first| {
             let starts = &starts;
-            (first + 1..samples.len()).filter_map(move |last| {
+            // an animation needs two frames
+            (first + 2..samples.len()).filter_map(move |last| {
                 let length = starts[last] - starts[first];
                 (SHORTEST_LOOP..=longest).contains(&length).then(|| Loop {
                     start: starts[first],
@@ -261,6 +262,14 @@ mod tests {
         let (start, end) = find_loop(&samples, &[100; 35], 10_000);
         assert!(start >= 500, "started at {start}");
         assert_eq!(end - start, 1000);
+    }
+
+    #[test]
+    fn a_loop_is_never_a_single_frame() {
+        let samples = grays([0, 100, 101, 200, 50, 90].into_iter());
+        let samples: Vec<&RgbImage> = samples.iter().collect();
+        let (start, end) = find_loop(&samples, &[2000; 6], 10_000);
+        assert!(end - start >= 4000, "from {start} to {end}");
     }
 
     #[test]
