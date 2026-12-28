@@ -1,10 +1,13 @@
 import { Button, ListView, Palette } from "std-widgets.slint";
 
+export enum Status { waiting, working, ready, failed }
+
 /// A sticker in the list.
 export struct Item {
     id: int,
     name: string,
     thumbnail: image,
+    status: Status,
 }
 
 component Row inherits Rectangle {
@@ -36,12 +39,26 @@ component Row inherits Rectangle {
             image-fit: contain;
         }
 
-        Text {
-            text: root.item.name;
-            color: root.current ? Palette.accent-foreground : Palette.foreground;
-            overflow: elide;
-            vertical-alignment: center;
+        VerticalLayout {
+            property <color> color: root.current ? Palette.accent-foreground : Palette.foreground;
+
+            alignment: center;
+            spacing: 2px;
             horizontal-stretch: 1;
+
+            Text {
+                text: root.item.name;
+                color: parent.color;
+                overflow: elide;
+            }
+
+            if root.item.status != Status.ready: Text {
+                text: root.item.status == Status.working ? @tr("Working…")
+                    : root.item.status == Status.failed ? @tr("Failed")
+                    : @tr("Waiting");
+                color: parent.color.transparentize(0.35);
+                font-size: 0.85rem;
+            }
         }
     }
 }

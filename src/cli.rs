@@ -56,10 +56,10 @@ struct Args {
     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(2..=50))]
     fps: u32,
     /// Width of the black line around the image, in pixels (0 for none)
-    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(0..=20))]
+    #[arg(long, default_value_t = Style::default().line, value_parser = clap::value_parser!(u32).range(0..=20))]
     line: u32,
     /// Width of the white outline, in pixels (0 for none)
-    #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u32).range(0..=60))]
+    #[arg(long, default_value_t = Style::default().outline, value_parser = clap::value_parser!(u32).range(0..=60))]
     outline: u32,
     /// Leave out the soft shadow
     #[arg(long)]
@@ -185,11 +185,12 @@ fn options(args: &Args) -> Options {
 }
 
 /// Keeps a single line up to date while a slow task goes on.
-fn show_progress(task: &str, done: usize, total: usize) {
+fn show_progress(task: &str, done: usize, total: usize) -> Result<()> {
     eprint!("\r{task}: {done}/{total}");
     if done == total {
         eprintln!();
     }
+    Ok(())
 }
 
 fn describe(input: &Path, sticker: &FinishedSticker, animation: &AnimationInfo) {

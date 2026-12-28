@@ -1,5 +1,5 @@
-import { HorizontalBox } from "std-widgets.slint";
-import { Item, StickerList } from "list.slint";
+import { Palette, VerticalBox } from "std-widgets.slint";
+import { Item, Status, StickerList } from "list.slint";
 import { Preview } from "preview.slint";
 
 export component MainWindow inherits Window {
@@ -10,11 +10,14 @@ export component MainWindow inherits Window {
     in property <bool> animated-tab;
     in property <image> picture;
     in property <string> message;
+    in property <string> details;
+    in property <string> notice; // about the whole program
 
     callback add();
     callback remove();
     callback select(int);
     callback show-tab(bool);
+    callback news-arrived();
 
     title: "StickArk";
     preferred-width: 1100px;
@@ -32,28 +35,40 @@ export component MainWindow inherits Window {
             activated => { root.remove(); }
         }
 
-        HorizontalBox {
-            spacing: 16px;
+        VerticalBox {
+            spacing: 12px;
 
-            StickerList {
-                width: 220px;
-                items: root.items;
-                selected: root.selected;
-                still-count: root.still-count;
-                animated-count: root.animated-count;
-                animated-tab: root.animated-tab;
-                select(id) => { root.select(id); }
-                show-tab(animated) => { root.show-tab(animated); }
-                add => { root.add(); }
-                remove => { root.remove(); }
+            HorizontalLayout {
+                spacing: 16px;
+                vertical-stretch: 1;
+
+                StickerList {
+                    width: 220px;
+                    items: root.items;
+                    selected: root.selected;
+                    still-count: root.still-count;
+                    animated-count: root.animated-count;
+                    animated-tab: root.animated-tab;
+                    select(id) => { root.select(id); }
+                    show-tab(animated) => { root.show-tab(animated); }
+                    add => { root.add(); }
+                    remove => { root.remove(); }
+                }
+
+                Preview {
+                    horizontal-stretch: 1;
+                    picture: root.picture;
+                    details: root.details;
+                    message: root.message != "" ? root.message
+                        : root.selected < 0 ? @tr("Use “Add images” to start")
+                        : "";
+                }
             }
 
-            Preview {
-                horizontal-stretch: 1;
-                picture: root.picture;
-                message: root.message != "" ? root.message
-                    : root.selected < 0 ? @tr("Use “Add images” to start")
-                    : "";
+            if root.notice != "": Text {
+                text: root.notice;
+                color: Palette.foreground;
+                wrap: word-wrap;
             }
         }
     }

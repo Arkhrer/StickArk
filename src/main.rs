@@ -24,6 +24,7 @@ mod timing;
 mod webp;
 mod white_outline;
 mod window;
+mod worker;
 
 fn main() -> anyhow::Result<()> {
     cli::run()

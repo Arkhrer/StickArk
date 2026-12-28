@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use image::{RgbaImage, imageops};
 use rayon::prelude::*;
 
+use crate::background::Method;
 use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
 use crate::engine::{Engine, Processor, Report};
 use crate::film::Film;
@@ -36,6 +37,27 @@ pub struct Options {
     /// Also clean images that already came without a background.
     pub clean: bool,
     pub timing: Timing,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            treatment: Treatment {
+                method: Some(Method::Ben3),
+                reduce_noise: false,
+                enlarge: true,
+                clean_colors: false,
+            },
+            keep_outline: false,
+            clean: false,
+            timing: Timing {
+                start: 0,
+                end: None,
+                find_loop: false,
+                rate: 20.0,
+            },
+        }
+    }
 }
 
 /// Which part of an animation to use, in milliseconds.
@@ -72,6 +94,14 @@ impl Source {
 
     pub fn is_animated(&self) -> bool {
         matches!(self.content, Content::Animated(_))
+    }
+
+    /// How long the animation is, in milliseconds; 0 for a still image.
+    pub fn length(&self) -> u32 {
+        match &self.content {
+            Content::Still(_) => 0,
+            Content::Animated(film) => film.length(),
+        }
     }
 
     /// The image, or the first frame, not larger than a sticker.
@@ -188,6 +218,17 @@ impl Maker {
                     .with_context(|| failure(&name))
             })
             .collect()
+    }
+
+    /// The slow step, for a single source.
+    pub fn cut_out(&mut self, source: Source, options: &Options) -> Result<Cutout> {
+        match source.content {
+            Content::Animated(film) => self.cut_film(film, options),
+            Content::Still(image) => self
+                .cut_images(vec![image], options)?
+                .pop()
+                .context("the image is missing"),
+        }
     }
 
     fn cut_images(&mut self, mut images: Vec<RgbaImage>, options: &Options) -> Result<Vec<Cutout>> {
@@ -381,12 +422,6 @@ fn failure(name: &str) -> String {
 mod tests {
     use super::*;
 
-    const STYLE: Style = Style {
-        line: 2,
-        outline: 14,
-        shadow: true,
-    };
-
     fn square(left: u32) -> RgbaImage {
         RgbaImage::from_fn(200, 200, |x, y| {
             let inside = (left..left + 60).contains(&x) && (70..130).contains(&y);
@@ -400,13 +435,13 @@ mod tests {
             frames: vec![RgbaImage::new(10, 10)],
             movement: None,
         };
-        assert!(cutout.dress(&STYLE).is_err());
+        assert!(cutout.dress(&Style::default()).is_err());
     }
 
     #[test]
     fn frames_share_the_same_framing() {
         // the square goes from one side to the other
-        let stickers = draw_all(&[square(10), square(130)], &STYLE).unwrap();
+        let stickers = draw_all(&[square(10), square(130)], &Style::default()).unwrap();
         let center = |x| {
             [
                 stickers[0].get_pixel(x, 256)[3],

@@ -37,10 +37,10 @@ fn restore_all(
         let (width, height) = tile_sizes(&group[0]);
         let mut model = engine.load(model, [1, 3, height as usize, width as usize])?;
         for image in group {
-            model.report(task, restored.len(), images.len());
+            model.report(task, restored.len(), images.len())?;
             restored.push(restore(&mut model, scale, image)?);
         }
-        model.report(task, restored.len(), images.len());
+        model.report(task, restored.len(), images.len())?;
     }
     Ok(restored)
 }

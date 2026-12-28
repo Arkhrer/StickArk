@@ -26,8 +26,8 @@ pub enum Processor {
 }
 
 /// Tells the person how a slow task is going: its name, how many steps are
-/// done and how many there are.
-pub type Report = Arc<dyn Fn(&str, usize, usize) + Send + Sync>;
+/// done and how many there are. An error here interrupts the task.
+pub type Report = Arc<dyn Fn(&str, usize, usize) -> Result<()> + Send + Sync>;
 
 pub struct Engine {
     environment: Environment, // ONNX Runtime allows only one per program
@@ -58,7 +58,7 @@ impl Engine {
     /// While the model is in use nobody else can use the engine, so there is
     /// never more than one model in the memory of the graphics card.
     pub fn load(&mut self, model: &Model, shape: [usize; 4]) -> Result<LoadedModel<'_>> {
-        let path = model.path()?;
+        let path = model.path(&self.report)?;
         let session = match self.open(&path, shape) {
             Err(error) if self.processor == Processor::GraphicsCard => {
                 self.leave_graphics_card(&error);
@@ -117,8 +117,8 @@ impl LoadedModel<'_> {
         }
     }
 
-    pub fn report(&self, task: &str, done: usize, total: usize) {
-        (self.engine.report)(task, done, total);
+    pub fn report(&self, task: &str, done: usize, total: usize) -> Result<()> {
+        (self.engine.report)(task, done, total)
     }
 }
 

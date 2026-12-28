@@ -1,13 +1,17 @@
 //! Downloads the AI models the first time they are needed.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
+
+use crate::engine::Report;
+
+const MEGABYTE: usize = 1024 * 1024;
 
 /// A model file and where to find it.
 pub struct Model {
@@ -57,31 +61,30 @@ pub const REAL_ESRGAN: Model = Model {
 
 impl Model {
     /// Where the model is on disk, after downloading it if needed.
-    pub fn path(&self) -> Result<PathBuf> {
+    pub fn path(&self, report: &Report) -> Result<PathBuf> {
         let folder = dirs::data_dir()
             .context("could not find the folder for user data")?
             .join("stickark/models");
         let path = folder.join(self.file_name);
         if !path.exists() {
             fs::create_dir_all(&folder)?;
-            self.download(&path)
+            self.download(&path, report)
                 .with_context(|| format!("could not download {}", self.url))?;
         }
         Ok(path)
     }
 
-    fn download(&self, destination: &Path) -> Result<()> {
+    fn download(&self, destination: &Path, report: &Report) -> Result<()> {
         // an interrupted download must never look like a finished one
         let partial = destination.with_extension("part");
         let mut body = web_client().get(self.url).call()?.into_body();
-        let size = body.content_length();
+        let size = body.content_length().unwrap_or(0) as usize / MEGABYTE;
 
         let file = File::create(&partial)?;
+        let task = format!("Downloading {}, only once (MB)", self.file_name);
         let hash = copy_with_hash(body.as_reader(), file, |copied| {
-            let percent = size.map_or(0, |size| copied * 100 / size.max(1));
-            eprint!("\rDownloading {} (only once): {percent}%", self.file_name);
+            report(&task, copied / MEGABYTE, size)
         })?;
-        eprintln!();
 
         if hash != self.sha256 {
             fs::remove_file(&partial)?;
@@ -105,10 +108,10 @@ fn web_client() -> Agent {
 fn copy_with_hash(
     mut source: impl Read,
     mut destination: impl Write,
-    progress: impl Fn(u64),
-) -> io::Result<String> {
+    progress: impl Fn(usize) -> Result<()>,
+) -> Result<String> {
     let mut hasher = Sha256::new();
-    let mut buffer = vec![0; 1024 * 1024];
+    let mut buffer = vec![0; MEGABYTE];
     let mut copied = 0;
     loop {
         let length = source.read(&mut buffer)?;
@@ -118,8 +121,8 @@ fn copy_with_hash(
         let chunk = &buffer[..length];
         hasher.update(chunk);
         destination.write_all(chunk)?;
-        copied += length as u64;
-        progress(copied);
+        copied += length;
+        progress(copied)?;
     }
     destination.flush()?;
     Ok(hasher
@@ -136,7 +139,7 @@ mod tests {
     #[test]
     fn copies_and_hashes() {
         let mut copy = Vec::new();
-        let hash = copy_with_hash("abc".as_bytes(), &mut copy, |_| ()).unwrap();
+        let hash = copy_with_hash("abc".as_bytes(), &mut copy, |_| Ok(())).unwrap();
 
         assert_eq!(copy, b"abc");
         // the reference value from the SHA-256 standard

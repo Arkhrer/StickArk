@@ -12,10 +12,21 @@ use crate::shadow::add_soft_shadow;
 const MARGIN: u32 = 16; // free space around the outline, for the shadow
 
 /// Which effects to draw. Widths are in sticker pixels, and 0 turns them off.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub line: u32,
     pub outline: u32,
     pub shadow: bool,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            line: 2,
+            outline: 14,
+            shadow: true,
+        }
+    }
 }
 
 /// Draws the sticker with a given framing. The frames of an animation must all
@@ -69,12 +80,7 @@ mod tests {
 
     #[test]
     fn effects_come_in_the_right_order() {
-        let style = Style {
-            line: 2,
-            outline: 14,
-            shadow: true,
-        };
-        let sticker = draw(&red_square(), (0, 0, 49, 49), &style);
+        let sticker = draw(&red_square(), (0, 0, 49, 49), &Style::default());
 
         // from the image outwards, in the middle of the left side
         assert_eq!(sticker.get_pixel(32, 256).0, [255, 0, 0, 255]);

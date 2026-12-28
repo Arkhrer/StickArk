@@ -2,19 +2,28 @@
 //! happens when the person uses it.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 
 use anyhow::Result;
-use image::RgbaImage;
+use image::{RgbaImage, imageops};
 use rfd::AsyncFileDialog;
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
-use crate::maker::Source;
+use crate::maker::{Cutout, Options};
+use crate::pack::FinishedSticker;
+use crate::sticker::Style;
+use crate::worker::{News, Opened, Workers};
 
 slint::include_modules!(); // the code generated from ui/main.slint
 
 const EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+const THUMBNAIL_SIZE: u32 = 128;
+/// Longer animations start with their best loop, in milliseconds.
+const SHORT_ANIMATION: u32 = 3000;
 
 /// Opens the window with some images and waits until it is closed.
 pub fn run(files: &[PathBuf]) -> Result<()> {
@@ -22,13 +31,16 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     let app = Rc::new(RefCell::new(App::new(&window)));
     app.borrow_mut().add(files);
 
+    // every action does the same: changes the app and updates the window
+    let action = |change: fn(&mut App)| {
+        let app = app.clone();
+        move || change(&mut app.borrow_mut())
+    };
+    window.on_remove(action(App::remove));
+    window.on_news_arrived(action(App::read_news));
     window.on_add({
         let app = app.clone();
         move || choose_images(app.clone())
-    });
-    window.on_remove({
-        let app = app.clone();
-        move || app.borrow_mut().remove()
     });
     window.on_select({
         let app = app.clone();
@@ -56,9 +68,73 @@ fn choose_images(app: Rc<RefCell<App>>) {
 
 struct Sticker {
     id: i32,
+    file: PathBuf,
     name: String,
     animated: bool,
-    original: Image,
+    /// What the window shows: the original image until the sticker is ready.
+    picture: Image,
+    thumbnail: Image,
+    options: Options,
+    style: Style,
+    /// Made with the current options.
+    cutout: Option<Arc<Cutout>>,
+    /// The style may already be another one; see `ready`.
+    finished: Option<(Style, FinishedSticker)>,
+    problem: Option<String>,
+}
+
+impl Sticker {
+    fn new(id: i32, file: PathBuf, opened: &Opened) -> Self {
+        let mut options = Options::default();
+        options.timing.find_loop = opened.length > SHORT_ANIMATION;
+        Self {
+            id,
+            name: name_of(&file),
+            file,
+            animated: opened.length > 0,
+            picture: to_slint(&opened.preview),
+            thumbnail: thumbnail(&opened.preview),
+            options,
+            style: Style::default(),
+            cutout: None,
+            finished: None,
+            problem: None,
+        }
+    }
+
+    fn needs_cutout(&self) -> bool {
+        self.cutout.is_none() && self.problem.is_none()
+    }
+
+    fn needs_effects(&self) -> bool {
+        self.cutout.is_some() && self.problem.is_none() && self.ready().is_none()
+    }
+
+    /// The finished sticker, unless something changed since then.
+    fn ready(&self) -> Option<&FinishedSticker> {
+        let (style, sticker) = self.finished.as_ref()?;
+        (*style == self.style).then_some(sticker)
+    }
+
+    fn receive_cutout(&mut self, cutout: Result<Arc<Cutout>>) {
+        match cutout {
+            Ok(cutout) => self.cutout = Some(cutout),
+            Err(error) => self.problem = Some(format!("{error:#}")),
+        }
+    }
+
+    fn receive_sticker(&mut self, style: Style, sticker: Result<FinishedSticker>) {
+        match sticker {
+            Ok(sticker) => {
+                self.thumbnail = thumbnail(&sticker.image);
+                // the real file, so that what you see is what WhatsApp gets
+                self.picture = Image::load_from_data(&sticker.file, Some("webp"))
+                    .unwrap_or_else(|_| to_slint(&sticker.image));
+                self.finished = Some((style, sticker));
+            }
+            Err(error) => self.problem = Some(format!("{error:#}")),
+        }
+    }
 }
 
 /// Everything the window knows.
@@ -69,13 +145,34 @@ struct App {
     next_id: i32,
     animated_tab: bool,
     selected: Option<i32>,
-    problem: String,
+    notice: String,
+
+    workers: Workers,
+    news: Receiver<News>,
+    to_open: VecDeque<PathBuf>,
+    /// The first image of each group added becomes the selected one.
+    select_next: bool,
+    /// Whose cutout is being made, and how it is going.
+    cutting: Option<i32>,
+    progress: String,
+    /// Whether the thread of the quick tasks is working.
+    quick_busy: bool,
 }
 
 impl App {
     fn new(window: &MainWindow) -> Self {
         let items = Rc::new(VecModel::default());
         window.set_items(items.clone().into());
+
+        let (sender, news) = mpsc::channel();
+        let weak = window.as_weak();
+        let workers = Workers::start(move |item| {
+            // only the thread of the window can touch it, so this leaves the news
+            // in a queue and asks the window to read it
+            if sender.send(item).is_ok() {
+                let _ = weak.upgrade_in_event_loop(|window| window.invoke_news_arrived());
+            }
+        });
         Self {
             window: window.as_weak(),
             items,
@@ -83,29 +180,23 @@ impl App {
             next_id: 0,
             animated_tab: false,
             selected: None,
-            problem: String::new(),
+            notice: String::new(),
+            workers,
+            news,
+            to_open: VecDeque::new(),
+            select_next: false,
+            cutting: None,
+            progress: String::new(),
+            quick_busy: false,
         }
     }
 
     fn add(&mut self, files: &[PathBuf]) {
-        self.problem.clear();
-        for file in files {
-            match Source::open(file) {
-                Ok(source) => {
-                    self.stickers.push(Sticker {
-                        id: self.next_id,
-                        name: name_of(file),
-                        animated: source.is_animated(),
-                        original: to_slint(&source.preview()),
-                    });
-                    self.animated_tab = source.is_animated();
-                    self.selected = Some(self.next_id);
-                    self.next_id += 1;
-                }
-                Err(error) => self.problem = format!("{error:#}"),
-            }
-        }
-        self.refresh();
+        self.notice.clear();
+        self.to_open.extend(files.iter().cloned());
+        self.select_next = true;
+        self.give_work();
+        self.show_selected();
     }
 
     /// Removes the selected sticker and selects the one that takes its place.
@@ -116,25 +207,118 @@ impl App {
         else {
             return;
         };
+        if self.cutting == self.selected {
+            self.workers.cancel();
+        }
         self.stickers
             .retain(|sticker| Some(sticker.id) != self.selected);
         let ids: Vec<i32> = self.in_tab().map(|sticker| sticker.id).collect();
         self.selected = ids.get(position).or(ids.last()).copied();
-        self.refresh();
+        self.show_all();
     }
 
     fn select(&mut self, id: i32) {
         self.selected = Some(id);
-        self.problem.clear();
-        self.refresh();
+        self.notice.clear();
+        self.show_selected();
     }
 
     fn show_tab(&mut self, animated: bool) {
         self.animated_tab = animated;
         let first = self.in_tab().next().map(|sticker| sticker.id);
         self.selected = first;
-        self.problem.clear();
-        self.refresh();
+        self.notice.clear();
+        self.show_all();
+    }
+
+    /// Reads what the threads left in the queue.
+    fn read_news(&mut self) {
+        while let Ok(item) = self.news.try_recv() {
+            match item {
+                News::Progress(progress) => self.progress = progress,
+                News::Opened(file, opened) => {
+                    self.quick_busy = false;
+                    self.receive_image(file, opened);
+                }
+                News::CutOut(id, cutout) => {
+                    let cancelled = self.workers.is_cancelled();
+                    self.cutting = None;
+                    if !cancelled && let Some(sticker) = self.find(id) {
+                        sticker.receive_cutout(cutout);
+                    }
+                }
+                News::Dressed {
+                    id,
+                    cutout,
+                    style,
+                    sticker: finished,
+                } => {
+                    self.quick_busy = false;
+                    // the cutout may have been replaced in the meantime
+                    if let Some(sticker) = self.find(id)
+                        && let Some(current) = &sticker.cutout
+                        && Arc::ptr_eq(current, &cutout)
+                    {
+                        sticker.receive_sticker(style, finished);
+                    }
+                }
+            }
+        }
+        self.give_work();
+        self.show_all();
+    }
+
+    fn receive_image(&mut self, file: PathBuf, opened: Result<Opened>) {
+        match opened {
+            Ok(opened) => {
+                let sticker = Sticker::new(self.next_id, file, &opened);
+                self.next_id += 1;
+                if std::mem::take(&mut self.select_next) {
+                    self.animated_tab = sticker.animated;
+                    self.selected = Some(sticker.id);
+                }
+                self.stickers.push(sticker);
+            }
+            Err(error) => self.notice = format!("{error:#}"),
+        }
+    }
+
+    /// Chooses the next task of each thread that is free.
+    fn give_work(&mut self) {
+        if self.cutting.is_none()
+            && let Some(sticker) = self.first_that(Sticker::needs_cutout)
+        {
+            let (id, file, options) = (sticker.id, sticker.file.clone(), sticker.options.clone());
+            self.workers.cut_out(id, file, options);
+            self.cutting = Some(id);
+            self.progress = "Starting…".to_string();
+        }
+        if self.quick_busy {
+            return;
+        }
+        if let Some(file) = self.to_open.pop_front() {
+            self.workers.open(file);
+            self.quick_busy = true;
+        } else if let Some(sticker) = self.first_that(Sticker::needs_effects)
+            && let Some(cutout) = &sticker.cutout
+        {
+            let style = sticker.style.clone();
+            self.workers.dress(sticker.id, cutout.clone(), style);
+            self.quick_busy = true;
+        }
+    }
+
+    /// The first sticker that meets a condition, or the selected one if it does
+    /// too, since that is where the person is looking.
+    fn first_that(&self, condition: fn(&Sticker) -> bool) -> Option<&Sticker> {
+        self.stickers
+            .iter()
+            .filter(|sticker| condition(sticker))
+            .min_by_key(|sticker| Some(sticker.id) != self.selected)
+    }
+
+    fn find(&mut self, id: i32) -> Option<&mut Sticker> {
+        self.stickers.iter_mut().find(|sticker| sticker.id == id)
     }
 
     fn in_tab(&self) -> impl Iterator<Item = &Sticker> {
@@ -143,33 +327,98 @@ impl App {
             .filter(|sticker| sticker.animated == self.animated_tab)
     }
 
-    /// Makes the window show the current situation.
-    fn refresh(&self) {
+    fn show_all(&self) {
+        self.show_list();
+        self.show_selected();
+    }
+
+    fn show_list(&self) {
         let Some(window) = self.window.upgrade() else {
             return; // already closed
         };
-        let items: Vec<Item> = self
-            .in_tab()
-            .map(|sticker| Item {
-                id: sticker.id,
-                name: sticker.name.as_str().into(),
-                thumbnail: sticker.original.clone(),
-            })
-            .collect();
-        self.items.set_vec(items);
+        let items: Vec<Item> = self.in_tab().map(|sticker| self.item_of(sticker)).collect();
+        let same_stickers = items.len() == self.items.row_count()
+            && items
+                .iter()
+                .zip(self.items.iter())
+                .all(|(new, old)| new.id == old.id);
+        if same_stickers {
+            for (row, item) in items.into_iter().enumerate() {
+                self.items.set_row_data(row, item); // keeps the list where it was scrolled
+            }
+        } else {
+            self.items.set_vec(items);
+        }
 
         let animated = self.stickers.iter().filter(|sticker| sticker.animated);
         let animated = animated.count();
         window.set_animated_count(animated as i32);
         window.set_still_count((self.stickers.len() - animated) as i32);
         window.set_animated_tab(self.animated_tab);
+    }
 
+    fn item_of(&self, sticker: &Sticker) -> Item {
+        let status = if sticker.problem.is_some() {
+            Status::Failed
+        } else if sticker.ready().is_some() {
+            Status::Ready
+        } else if self.cutting == Some(sticker.id) || sticker.cutout.is_some() {
+            Status::Working
+        } else {
+            Status::Waiting
+        };
+        Item {
+            id: sticker.id,
+            name: sticker.name.as_str().into(),
+            thumbnail: sticker.thumbnail.clone(),
+            status,
+        }
+    }
+
+    fn show_selected(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
         let selected = self
             .in_tab()
             .find(|sticker| Some(sticker.id) == self.selected);
         window.set_selected(selected.map_or(-1, |sticker| sticker.id));
-        window.set_picture(selected.map_or_else(Image::default, |s| s.original.clone()));
-        window.set_message(self.problem.as_str().into());
+        window.set_notice(self.notice.as_str().into());
+        let Some(sticker) = selected else {
+            window.set_picture(Image::default());
+            window.set_message("".into());
+            window.set_details("".into());
+            return;
+        };
+
+        let message = if let Some(problem) = &sticker.problem {
+            problem
+        } else if self.cutting == Some(sticker.id) {
+            &self.progress
+        } else if sticker.cutout.is_none() {
+            "Waiting…"
+        } else if sticker.finished.is_none() {
+            "Drawing the effects…"
+        } else {
+            "" // the previous version stays there while the next one is made
+        };
+        window.set_picture(sticker.picture.clone());
+        window.set_message(message.into());
+        window.set_details(sticker.ready().map(describe).unwrap_or_default().into());
+    }
+}
+
+/// The numbers that matter to WhatsApp.
+fn describe(sticker: &FinishedSticker) -> String {
+    let size = sticker.file.len().div_ceil(1000);
+    match &sticker.animation {
+        None => format!("{size} KB of 100"),
+        Some(animation) => format!(
+            "{size} KB of 500 · {:.1} s · {:.0} frames per second · quality {}",
+            (animation.end - animation.start) as f64 / 1000.0,
+            animation.rate,
+            animation.quality
+        ),
     }
 }
 
@@ -178,6 +427,13 @@ fn name_of(file: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+fn thumbnail(image: &RgbaImage) -> Image {
+    let longest = image.width().max(image.height()).max(1);
+    let resize = |side: u32| (side * THUMBNAIL_SIZE / longest).max(1);
+    let (width, height) = (resize(image.width()), resize(image.height()));
+    to_slint(&imageops::thumbnail(image, width, height))
 }
 
 fn to_slint(image: &RgbaImage) -> Image {

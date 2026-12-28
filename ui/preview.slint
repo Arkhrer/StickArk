@@ -6,6 +6,7 @@ enum Backdrop { light, dark, checkers }
 export component Preview inherits VerticalLayout {
     in property <image> picture;
     in property <string> message;
+    in property <string> details;
     property <Backdrop> backdrop: light;
     property <bool> chat-size;
 
@@ -86,5 +87,11 @@ export component Preview inherits VerticalLayout {
                 horizontal-alignment: center;
             }
         }
+    }
+
+    Text {
+        text: root.details;
+        color: Palette.foreground.transparentize(0.35);
+        overflow: elide;
     }
 }
