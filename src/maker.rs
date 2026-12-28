@@ -38,7 +38,7 @@ const MAX_ANIMATION_BYTES: usize = 500_000;
 
 /// Change this when what comes after the models starts to give another result.
 /// Unlike the version of the cache, it keeps what the models answered.
-const FINISH_VERSION: u32 = 5;
+const FINISH_VERSION: u32 = 6;
 
 /// The same as `SMALLEST_PIECE`, for animations whose movement already told
 /// which small pieces, like the tip of a finger, are of the character.

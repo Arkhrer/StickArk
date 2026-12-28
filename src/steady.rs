@@ -13,6 +13,10 @@ use crate::grid::Grid;
 const REACH: usize = 2; // frames on each side
 const BLUR: f32 = 2.5; // so that noise does not look like movement
 const MOVEMENT: f32 = 7.0; // from about this difference on, it is movement
+/// How far around a pixel to look for movement. Between the black and the white
+/// sides of a blurred line that moved, there is always a thin strip with the
+/// same color as before, as if nothing had happened there.
+const AROUND: u32 = 3;
 
 /// Averages each frame with its neighbors in time, except where things moved.
 ///
@@ -61,12 +65,10 @@ fn average(
     let first = index.saturating_sub(REACH);
     let last = (index + REACH).min(frames.len() - 1);
     for neighbor in (first..=last).filter(|&neighbor| neighbor != index) {
-        let movement = blurred[index]
-            .pixels()
-            .zip(blurred[neighbor].pixels())
-            .map(|(here, there)| largest_difference(here, there));
+        let movement = movement_between(&blurred[index], &blurred[neighbor]);
         let cells = sums.iter_mut().zip(&mut totals);
-        for (((sum, total), pixel), movement) in cells.zip(frames[neighbor].pixels()).zip(movement)
+        for (((sum, total), pixel), movement) in
+            cells.zip(frames[neighbor].pixels()).zip(movement.values())
         {
             let weight = weights[movement as usize];
             for (sum, value) in sum.iter_mut().zip(pixel.0) {
@@ -81,6 +83,14 @@ fn average(
         pixel.0 = sum.map(|value| (value / total).round() as u8);
     }
     result
+}
+
+/// How much changed at each pixel, or close to it.
+fn movement_between(here: &RgbaImage, there: &RgbaImage) -> Grid<f32> {
+    Grid::from_fn(here.width(), here.height(), |x, y| {
+        largest_difference(here.get_pixel(x, y), there.get_pixel(x, y)) as f32
+    })
+    .max_around(AROUND)
 }
 
 fn largest_difference(a: &Rgba<u8>, b: &Rgba<u8>) -> u8 {
@@ -110,5 +120,20 @@ mod tests {
 
         let frames = [0, 255].map(|alpha| plain([80, 80, 80, alpha]));
         assert_eq!(steady(&frames, true), frames);
+    }
+
+    #[test]
+    fn a_line_that_left_makes_no_trace() {
+        // a black line over the limit between gray and white
+        let line = RgbaImage::from_fn(60, 20, |x, _| match x {
+            0..28 => Rgba([190, 190, 190, 255]),
+            28..32 => Rgba([0, 0, 0, 255]),
+            _ => Rgba([255; 4]),
+        });
+        let gray = RgbaImage::from_pixel(60, 20, Rgba([190, 190, 190, 255]));
+        let result = steady(&[gray, line], false);
+        for x in 26..60 {
+            assert!(result[0].get_pixel(x, 10)[0].abs_diff(190) <= 2, "at {x}");
+        }
     }
 }
