@@ -52,6 +52,7 @@ pub struct Opened {
     pub preview: RgbaImage,
     /// In milliseconds; 0 for a still image.
     pub length: u32,
+    pub has_background: bool,
 }
 
 pub struct Workers {
@@ -154,6 +155,7 @@ fn open(file: &Path) -> Result<Opened> {
     Ok(Opened {
         preview: source.preview(),
         length: source.length(),
+        has_background: source.has_background(),
     })
 }
 

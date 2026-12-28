@@ -13,14 +13,18 @@ use image::{RgbaImage, imageops};
 use rfd::AsyncFileDialog;
 use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
+use crate::background::Method;
 use crate::maker::{Cutout, Options};
 use crate::pack::FinishedSticker;
+use crate::picture::Treatment;
 use crate::sticker::Style;
 use crate::worker::{News, Opened, Workers};
 
 slint::include_modules!(); // the code generated from ui/main.slint
 
 const EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+/// In the order of the list in ui/options.slint.
+const METHODS: [Method; 4] = [Method::Ben3, Method::Birefnet, Method::Isnet, Method::Vote];
 const THUMBNAIL_SIZE: u32 = 128;
 /// Longer animations start with their best loop, in milliseconds.
 const SHORT_ANIMATION: u32 = 3000;
@@ -37,6 +41,9 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
         move || change(&mut app.borrow_mut())
     };
     window.on_remove(action(App::remove));
+    window.on_edited(action(App::apply_choices));
+    window.on_use_style_on_all(action(App::use_style_on_all));
+    window.on_reset_style(action(App::reset_style));
     window.on_news_arrived(action(App::read_news));
     window.on_add({
         let app = app.clone();
@@ -74,6 +81,7 @@ struct Sticker {
     /// What the window shows: the original image until the sticker is ready.
     picture: Image,
     thumbnail: Image,
+    has_background: bool,
     options: Options,
     style: Style,
     /// Made with the current options.
@@ -94,11 +102,49 @@ impl Sticker {
             animated: opened.length > 0,
             picture: to_slint(&opened.preview),
             thumbnail: thumbnail(&opened.preview),
+            has_background: opened.has_background,
             options,
             style: Style::default(),
             cutout: None,
             finished: None,
             problem: None,
+        }
+    }
+
+    fn apply(&mut self, choices: &Choices) {
+        let options = Options {
+            treatment: Treatment {
+                method: if self.has_background && !choices.remove_background {
+                    None
+                } else {
+                    METHODS.get(choices.method as usize).copied()
+                },
+                reduce_noise: choices.denoise,
+                enlarge: choices.enlarge,
+                clean_colors: choices.clean_colors,
+            },
+            keep_outline: choices.keep_outline,
+            ..self.options.clone()
+        };
+        if options != self.options {
+            self.options = options;
+            self.cutout = None;
+            self.finished = None;
+            self.problem = None;
+        }
+        self.set_style(Style {
+            line: choices.line as u32,
+            outline: choices.outline as u32,
+            shadow: choices.shadow,
+        });
+    }
+
+    fn set_style(&mut self, style: Style) {
+        if style != self.style {
+            self.style = style;
+            if self.cutout.is_some() {
+                self.problem = None; // it may work with the new style
+            }
         }
     }
 
@@ -137,6 +183,24 @@ impl Sticker {
     }
 }
 
+fn to_choices(options: &Options, style: &Style, has_background: bool) -> Choices {
+    let treatment = &options.treatment;
+    let method = METHODS
+        .iter()
+        .position(|&method| Some(method) == treatment.method);
+    Choices {
+        remove_background: has_background && treatment.method.is_some(),
+        method: method.unwrap_or(0) as i32,
+        keep_outline: options.keep_outline,
+        denoise: treatment.reduce_noise,
+        clean_colors: treatment.clean_colors,
+        enlarge: treatment.enlarge,
+        line: style.line as f32,
+        outline: style.outline as f32,
+        shadow: style.shadow,
+    }
+}
+
 /// Everything the window knows.
 struct App {
     window: slint::Weak<MainWindow>,
@@ -163,6 +227,9 @@ impl App {
     fn new(window: &MainWindow) -> Self {
         let items = Rc::new(VecModel::default());
         window.set_items(items.clone().into());
+        // without images, the panel shows the standard choices
+        let choices = to_choices(&Options::default(), &Style::default(), true);
+        window.set_choices(choices);
 
         let (sender, news) = mpsc::channel();
         let weak = window.as_weak();
@@ -228,6 +295,49 @@ impl App {
         let first = self.in_tab().next().map(|sticker| sticker.id);
         self.selected = first;
         self.notice.clear();
+        self.show_all();
+    }
+
+    /// Takes what the person has just changed in the panel.
+    fn apply_choices(&mut self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let choices = window.get_choices();
+        let Some(sticker) = self.selected.and_then(|id| self.find(id)) else {
+            return;
+        };
+        sticker.apply(&choices);
+        if sticker.cutout.is_none() && self.cutting == self.selected {
+            self.workers.cancel();
+        }
+        self.give_work();
+        self.show_all();
+    }
+
+    /// Copies the style of the selected sticker to the others of the same tab.
+    fn use_style_on_all(&mut self) {
+        let Some(style) = self
+            .selected
+            .and_then(|id| self.find(id))
+            .map(|s| s.style.clone())
+        else {
+            return;
+        };
+        for sticker in &mut self.stickers {
+            if sticker.animated == self.animated_tab {
+                sticker.set_style(style.clone());
+            }
+        }
+        self.give_work();
+        self.show_all();
+    }
+
+    fn reset_style(&mut self) {
+        if let Some(sticker) = self.selected.and_then(|id| self.find(id)) {
+            sticker.set_style(Style::default());
+        }
+        self.give_work();
         self.show_all();
     }
 
@@ -403,6 +513,9 @@ impl App {
             "" // the previous version stays there while the next one is made
         };
         window.set_picture(sticker.picture.clone());
+        window.set_has_background(sticker.has_background);
+        let choices = to_choices(&sticker.options, &sticker.style, sticker.has_background);
+        window.set_choices(choices);
         window.set_message(message.into());
         window.set_details(sticker.ready().map(describe).unwrap_or_default().into());
     }

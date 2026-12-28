@@ -104,12 +104,20 @@ impl Source {
         }
     }
 
-    /// The image, or the first frame, not larger than a sticker.
-    pub fn preview(&self) -> RgbaImage {
-        let image = match &self.content {
+    pub fn has_background(&self) -> bool {
+        !is_cutout(self.first_image())
+    }
+
+    fn first_image(&self) -> &RgbaImage {
+        match &self.content {
             Content::Still(image) => image,
             Content::Animated(film) => &film.frames[0].image,
-        };
+        }
+    }
+
+    /// The image, or the first frame, not larger than a sticker.
+    pub fn preview(&self) -> RgbaImage {
+        let image = self.first_image();
         let longest = image.width().max(image.height());
         if longest <= STICKER_SIZE {
             return image.clone();

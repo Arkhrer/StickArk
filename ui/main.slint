@@ -1,5 +1,6 @@
 import { Palette, VerticalBox } from "std-widgets.slint";
 import { Item, Status, StickerList } from "list.slint";
+import { Choices, OptionsPanel } from "options.slint";
 import { Preview } from "preview.slint";
 
 export component MainWindow inherits Window {
@@ -11,12 +12,17 @@ export component MainWindow inherits Window {
     in property <image> picture;
     in property <string> message;
     in property <string> details;
+    in property <bool> has-background;
+    in-out property <Choices> choices;
     in property <string> notice; // about the whole program
 
     callback add();
     callback remove();
     callback select(int);
     callback show-tab(bool);
+    callback edited();
+    callback use-style-on-all();
+    callback reset-style();
     callback news-arrived();
 
     title: "StickArk";
@@ -62,6 +68,16 @@ export component MainWindow inherits Window {
                     message: root.message != "" ? root.message
                         : root.selected < 0 ? @tr("Use “Add images” to start")
                         : "";
+                }
+
+                OptionsPanel {
+                    width: 270px;
+                    enabled: root.selected >= 0;
+                    has-background: root.has-background;
+                    choices <=> root.choices;
+                    edited => { root.edited(); }
+                    use-style-on-all => { root.use-style-on-all(); }
+                    reset-style => { root.reset-style(); }
                 }
             }
 

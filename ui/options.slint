@@ -1,0 +1,156 @@
+import { Button, CheckBox, ComboBox, Palette, ScrollView, Slider } from "std-widgets.slint";
+
+/// What a person can choose about a sticker.
+export struct Choices {
+    // these redo the cutout, which takes seconds
+    remove-background: bool,
+    method: int, // the position in the list below
+    keep-outline: bool,
+    denoise: bool,
+    clean-colors: bool,
+    enlarge: bool,
+    // these are fast
+    line: float,
+    outline: float,
+    shadow: bool,
+}
+
+component Heading inherits Text {
+    color: Palette.foreground;
+    font-weight: 600;
+}
+
+component Pixels inherits VerticalLayout {
+    in property <string> label;
+    in property <float> maximum;
+    in property <bool> enabled: true;
+    in-out property <float> value;
+    callback edited();
+
+    spacing: 4px;
+
+    HorizontalLayout {
+        Text {
+            text: root.label;
+            color: Palette.foreground;
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: root.value == 0 ? @tr("none") : @tr("{} px", root.value);
+            color: Palette.foreground.transparentize(0.35);
+        }
+    }
+
+    Slider {
+        maximum: root.maximum;
+        enabled: root.enabled;
+        step: 1;
+        value <=> root.value;
+        accessible-label: root.label;
+        changed => { root.edited(); }
+    }
+}
+
+export component OptionsPanel inherits ScrollView {
+    in property <bool> has-background; // or the image came without one
+    in-out property <Choices> choices;
+    callback edited();
+    callback use-style-on-all();
+    callback reset-style();
+
+    VerticalLayout {
+        padding-right: 14px;
+        spacing: 10px;
+        alignment: start;
+
+        Heading { text: @tr("Image"); }
+
+        CheckBox {
+            text: @tr("Remove the background");
+            enabled: root.enabled && root.has-background;
+            checked <=> root.choices.remove-background;
+            toggled => { root.edited(); }
+        }
+
+        ComboBox {
+            enabled: root.enabled && root.has-background && root.choices.remove-background;
+            accessible-label: @tr("Cutout model");
+            model: [
+                @tr("BEN3 (general)"),
+                @tr("BiRefNet (general, heavier)"),
+                @tr("ISNet (anime)"),
+                @tr("All three, by vote"),
+            ];
+            current-index <=> root.choices.method;
+            selected => { root.edited(); }
+        }
+
+        CheckBox {
+            text: @tr("Keep the original outline");
+            enabled: root.enabled && root.has-background && root.choices.remove-background;
+            checked <=> root.choices.keep-outline;
+            toggled => { root.edited(); }
+        }
+
+        CheckBox {
+            text: @tr("Reduce noise");
+            enabled: root.enabled;
+            checked <=> root.choices.denoise;
+            toggled => { root.edited(); }
+        }
+
+        CheckBox {
+            text: @tr("Clean color fringes");
+            enabled: root.enabled;
+            checked <=> root.choices.clean-colors;
+            toggled => { root.edited(); }
+        }
+
+        CheckBox {
+            text: @tr("Enlarge small images");
+            enabled: root.enabled;
+            checked <=> root.choices.enlarge;
+            toggled => { root.edited(); }
+        }
+
+        Rectangle { height: 6px; }
+
+        Heading { text: @tr("Style"); }
+
+        Pixels {
+            label: @tr("Black line");
+            maximum: 8;
+            enabled: root.enabled;
+            value <=> root.choices.line;
+            edited => { root.edited(); }
+        }
+
+        Pixels {
+            label: @tr("White outline");
+            maximum: 40;
+            enabled: root.enabled;
+            value <=> root.choices.outline;
+            edited => { root.edited(); }
+        }
+
+        CheckBox {
+            text: @tr("Soft shadow");
+            enabled: root.enabled;
+            checked <=> root.choices.shadow;
+            toggled => { root.edited(); }
+        }
+
+        Button {
+            text: @tr("Use this style on all");
+            enabled: root.enabled;
+            clicked => { root.use-style-on-all(); }
+        }
+
+        Button {
+            text: @tr("Reset the style");
+            enabled: root.enabled;
+            clicked => { root.reset-style(); }
+        }
+    }
+}
