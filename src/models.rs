@@ -29,14 +29,12 @@ pub const BEN3: Model = Model {
     sha256: "798ff57f5cd8eef08eb8475f663369644ace44af14e2f3f261146e2322379af2",
 };
 
-/// The same task, with more attention to fine details. By Peng Zheng et al.
-///
-/// The original has operations that Vulkan lacks. This version does the same
-/// calculations in a way that runs entirely on the graphics card.
+/// The same task, with more attention to fine details. The second version of
+/// BiRefNet, by Peng Zheng et al.
 pub const BIREFNET: Model = Model {
-    file_name: "birefnet-general-vulkan.onnx",
-    url: "https://github.com/Arkhrer/StickArk/releases/download/models-1/birefnet-general-vulkan.onnx",
-    sha256: "24f8fd618c64452420e0ef73df605da9047e5e3ba69b8df97adbb7dae4cba8bc",
+    file_name: "birefnet-v2-dis5k-fp16.onnx",
+    url: "https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K/resolve/aac41a2f9b42a1a43b6b386f938c8dfbad41e91f/onnx/model_fp16.onnx",
+    sha256: "fd5a91da7526e6ddd9c4eaad95a95a615ef7aab694d6348f5f0fae47e9092b2b",
 };
 
 /// The same task, trained only with anime. By SkyTNT.

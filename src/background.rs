@@ -15,11 +15,15 @@ const MODEL_SIZE: u32 = 1024; // the model only takes squares of this size
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 
 /// Which model finds the subject of the image.
+///
+/// The names in the saved files change when a model is replaced: the cache then
+/// makes those cutouts again, and `alias` still understands the old sessions.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, ValueEnum)]
 pub enum Method {
     /// Good and fast
     Ben3,
-    /// The most careful with fine details
+    /// The most precise, but heavier
+    #[serde(rename = "BirefnetV2", alias = "Birefnet")]
     Birefnet,
     /// Made for anime
     Isnet,
@@ -151,6 +155,13 @@ fn to_model_input(image: &RgbImage, spread: [f32; 3]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_names_still_open() {
+        let read = |name| serde_json::from_str::<Method>(name).unwrap();
+        assert_eq!(read(r#""Birefnet""#), Method::Birefnet);
+        assert_eq!(read(r#""BirefnetV2""#), Method::Birefnet);
+    }
 
     #[test]
     fn model_input_is_split_by_channel() {

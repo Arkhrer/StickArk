@@ -149,8 +149,8 @@ msgstr "Modelo de recorte"
 msgid "BEN3 (general)"
 msgstr "BEN3 (geral)"
 
-msgid "BiRefNet (general, heavier)"
-msgstr "BiRefNet (geral, mais pesado)"
+msgid "BiRefNet (more precise, heavier)"
+msgstr "BiRefNet (mais preciso, mais pesado)"
 
 msgid "ISNet (anime)"
 msgstr "ISNet (anime)"
@@ -255,8 +255,8 @@ msgstr "Modelos de IA"
 msgid "Use the graphics card"
 msgstr "Usar a placa de vídeo"
 
-msgid "BEN3 takes about 5 GB of its memory, and BiRefNet, 13 GB. Without the card everything still works, but takes longer. A change is valid from the next image on."
-msgstr "O BEN3 usa uns 5 GB da memória dela, e o BiRefNet, 13 GB. Sem a placa tudo continua funcionando, mas demora mais. A mudança vale a partir da próxima imagem."
+msgid "BEN3 takes about 5 GB of its memory, and BiRefNet, 8 GB. Without the card everything still works, but takes longer. A change is valid from the next image on."
+msgstr "O BEN3 usa uns 5 GB da memória dela, e o BiRefNet, 8 GB. Sem a placa tudo continua funcionando, mas demora mais. A mudança vale a partir da próxima imagem."
 
 msgid "No graphics card was found, so the processor does everything."
 msgstr "Nenhuma placa de vídeo foi encontrada, então o processador faz tudo."
