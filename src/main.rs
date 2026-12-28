@@ -20,6 +20,7 @@ mod player;
 mod prepare;
 mod regions;
 mod restore;
+mod session;
 mod shadow;
 mod steady;
 mod sticker;

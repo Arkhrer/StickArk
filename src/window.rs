@@ -9,27 +9,30 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use rfd::AsyncFileDialog;
 use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 
-use crate::entry::{Sticker, to_choices, to_slint};
+use crate::entry::{Sticker, name_of, to_choices, to_slint};
 use crate::maker::Options;
 use crate::pack::{FinishedSticker, PackInfo, write_pack};
 use crate::player::Player;
+use crate::session::{SavedSticker, Session, Storage};
 use crate::sticker::Style;
 use crate::worker::{News, Opened, Workers};
 
 slint::include_modules!(); // the code generated from ui/main.slint
 
 const EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+const SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// Opens the window with some images and waits until it is closed.
 pub fn run(files: &[PathBuf]) -> Result<()> {
     let window = MainWindow::new()?;
     let app = Rc::new(RefCell::new(App::new(&window)));
+    app.borrow_mut().restore();
     app.borrow_mut().add(files);
 
     // every action does the same: changes the app and updates the window
@@ -64,7 +67,9 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
         let app = app.clone();
         move |animated| app.borrow_mut().show_tab(animated)
     });
+    window.on_save_session(action(App::save_session));
     window.run()?;
+    app.borrow_mut().save_session();
     Ok(())
 }
 
@@ -74,7 +79,9 @@ fn choose_images(app: Rc<RefCell<App>>) {
     let task = async move {
         if let Some(files) = dialog.pick_files().await {
             let files: Vec<PathBuf> = files.iter().map(|file| file.path().into()).collect();
-            app.borrow_mut().add(&files);
+            let mut app = app.borrow_mut();
+            app.notice.clear();
+            app.add(&files);
         }
     };
     slint::spawn_local(task).expect("the window is running");
@@ -114,6 +121,18 @@ fn save(app: Rc<RefCell<App>>, prepare: fn(&App) -> Result<Document>) {
     slint::spawn_local(task).expect("the window is running");
 }
 
+/// An image waiting to be opened.
+struct Pending {
+    image: PendingImage,
+    /// Whether to show it as soon as it is ready.
+    select: bool,
+}
+
+enum PendingImage {
+    New(PathBuf),
+    Saved(SavedSticker),
+}
+
 /// The animation in the preview.
 struct Playing {
     id: i32,
@@ -138,9 +157,14 @@ struct App {
 
     workers: Workers,
     news: Receiver<News>,
-    to_open: VecDeque<PathBuf>,
-    /// The first image of each group added becomes the selected one.
-    select_next: bool,
+    to_open: VecDeque<Pending>,
+    opening: Option<Pending>,
+
+    /// `None` if this window is not to be remembered.
+    storage: Option<Storage>,
+    last_saved: Session,
+    save_timer: Timer,
+
     /// Whose cutout is being made, and how it is going.
     cutting: Option<i32>,
     progress: String,
@@ -180,7 +204,10 @@ impl App {
             workers,
             news,
             to_open: VecDeque::new(),
-            select_next: false,
+            opening: None,
+            storage: None,
+            last_saved: Session::default(),
+            save_timer: Timer::default(),
             cutting: None,
             progress: String::new(),
             quick_busy: false,
@@ -188,11 +215,86 @@ impl App {
     }
 
     fn add(&mut self, files: &[PathBuf]) {
-        self.notice.clear();
-        self.to_open.extend(files.iter().cloned());
-        self.select_next = true;
+        let files = files.iter().enumerate();
+        self.to_open.extend(files.map(|(index, file)| Pending {
+            image: PendingImage::New(file.clone()),
+            select: index == 0,
+        }));
         self.give_work();
         self.show_selected();
+    }
+
+    /// Brings back the last session.
+    fn restore(&mut self) {
+        let loaded = Storage::open().and_then(|storage| {
+            let storage = self.storage.insert(storage);
+            let session = storage.load()?;
+            storage.delete_unused(&session)?;
+            Ok(session)
+        });
+        let session = match loaded {
+            Ok(session) => session,
+            Err(error) => return self.say(format!("{error:#}")),
+        };
+        self.titles = session.titles.clone();
+        self.author = session.author.clone();
+        let stickers = session.stickers.iter().enumerate();
+        self.to_open
+            .extend(stickers.map(|(index, sticker)| Pending {
+                image: PendingImage::Saved(sticker.clone()),
+                select: index == 0,
+            }));
+        self.last_saved = session;
+        self.give_work();
+        self.show_all();
+    }
+
+    /// The session as it is now, with what is still being opened.
+    fn session(&self) -> Session {
+        let opened = self.stickers.iter().map(|sticker| SavedSticker {
+            image: sticker.file.file_name().unwrap_or_default().into(),
+            name: sticker.name.clone(),
+            options: sticker.recipe.options.clone(),
+            style: sticker.recipe.style.clone(),
+        });
+        let pending = self.opening.iter().chain(&self.to_open);
+        let pending = pending.filter_map(|pending| match &pending.image {
+            PendingImage::Saved(sticker) => Some(sticker.clone()),
+            PendingImage::New(_) => None,
+        });
+        Session {
+            titles: self.titles.clone(),
+            author: self.author.clone(),
+            stickers: opened.chain(pending).collect(),
+        }
+    }
+
+    fn save_session(&mut self) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let session = self.session();
+        if session == self.last_saved {
+            return;
+        }
+        match storage.save(&session) {
+            Ok(()) => self.last_saved = session,
+            Err(error) => self.notice = format!("could not save the session: {error:#}"),
+        }
+    }
+
+    /// Saves the session in a moment, together with what else changes until then.
+    fn save_session_soon(&self) {
+        if self.storage.is_none() || self.save_timer.running() {
+            return;
+        }
+        let weak = self.window.clone();
+        self.save_timer
+            .start(TimerMode::SingleShot, SAVE_DELAY, move || {
+                if let Some(window) = weak.upgrade() {
+                    window.invoke_save_session();
+                }
+            });
     }
 
     /// Removes the selected sticker and selects the one that takes its place.
@@ -390,9 +492,9 @@ impl App {
         while let Ok(item) = self.news.try_recv() {
             match item {
                 News::Progress(progress) => self.progress = progress,
-                News::Opened(file, opened) => {
+                News::Opened(opened) => {
                     self.quick_busy = false;
-                    self.receive_image(file, opened);
+                    self.receive_image(opened);
                 }
                 News::Recalled(id, recipe, memory) => {
                     self.quick_busy = false;
@@ -442,19 +544,32 @@ impl App {
         }
     }
 
-    fn receive_image(&mut self, file: PathBuf, opened: Result<Opened>) {
-        match opened {
-            Ok(opened) => {
-                let sticker = Sticker::new(self.next_id, file, &opened);
-                self.next_id += 1;
-                if std::mem::take(&mut self.select_next) {
-                    self.animated_tab = sticker.animated;
-                    self.selected = Some(sticker.id);
-                }
-                self.stickers.push(sticker);
+    fn receive_image(&mut self, opened: Result<Opened>) {
+        let Some(pending) = self.opening.take() else {
+            return;
+        };
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.notice = format!("{error:#}");
+                return;
             }
-            Err(error) => self.notice = format!("{error:#}"),
+        };
+        let sticker = match pending.image {
+            PendingImage::New(file) => Sticker::new(self.next_id, name_of(&file), opened),
+            PendingImage::Saved(saved) => {
+                let mut sticker = Sticker::new(self.next_id, saved.name, opened);
+                sticker.recipe.options = saved.options;
+                sticker.recipe.style = saved.style;
+                sticker
+            }
+        };
+        self.next_id += 1;
+        if pending.select {
+            self.animated_tab = sticker.animated;
+            self.selected = Some(sticker.id);
         }
+        self.stickers.push(sticker);
     }
 
     /// Chooses the next task of each thread that is free.
@@ -470,8 +585,16 @@ impl App {
         if self.quick_busy {
             return;
         }
-        if let Some(file) = self.to_open.pop_front() {
-            self.workers.open(file);
+        if let Some(pending) = self.to_open.pop_front() {
+            let images = self.storage.as_ref().map(Storage::images);
+            match (&pending.image, images) {
+                (PendingImage::New(file), images) => self.workers.open(file.clone(), images),
+                (PendingImage::Saved(sticker), images) => {
+                    let file = images.unwrap_or_default().join(&sticker.image);
+                    self.workers.open(file, None); // it is already there
+                }
+            }
+            self.opening = Some(pending);
             self.quick_busy = true;
         } else if let Some(sticker) = self.first_that(Sticker::needs_quick_task) {
             let recipe = sticker.recipe.clone();
@@ -525,6 +648,7 @@ impl App {
             self.notice.clone()
         };
         window.set_notice(capitalize(&notice).into());
+        self.save_session_soon(); // everything that changes something ends here
     }
 
     fn show_list(&self) {
@@ -581,8 +705,9 @@ impl App {
         let ready = selected.is_some_and(|sticker| sticker.ready().is_some());
         window.set_sticker_ready(ready);
         let Some(sticker) = selected else {
+            let opening = self.opening.is_some();
             window.set_picture(Image::default());
-            window.set_message("".into());
+            window.set_message(if opening { "Opening…" } else { "" }.into());
             window.set_details("".into());
             return;
         };

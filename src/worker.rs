@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use image::RgbaImage;
 
 use crate::cache::{self, Cache};
 use crate::engine::{Processor, Report};
 use crate::maker::{Cutout, Maker, Recipe, Source};
 use crate::pack::FinishedSticker;
+use crate::session::keep_image;
 
 struct CutTask {
     id: i32,
@@ -28,7 +29,11 @@ struct CutTask {
 }
 
 enum QuickTask {
-    Open(PathBuf),
+    Open {
+        file: PathBuf,
+        /// The folder that receives a copy of the image, if any.
+        keep_in: Option<PathBuf>,
+    },
     Recall {
         id: i32,
         recipe: Recipe,
@@ -42,7 +47,7 @@ enum QuickTask {
 
 /// What the threads have to say.
 pub enum News {
-    Opened(PathBuf, Result<Opened>),
+    Opened(Result<Opened>),
     Recalled(i32, Recipe, Memory),
     Progress(String),
     CutOut(i32, Result<Arc<Cutout>>),
@@ -62,6 +67,8 @@ pub enum Memory {
 }
 
 pub struct Opened {
+    /// Where the image is: the copy, or the original without one.
+    pub file: PathBuf,
     /// Identifies the image by its content.
     pub image: String,
     pub preview: RgbaImage,
@@ -110,8 +117,8 @@ impl Workers {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    pub fn open(&self, file: PathBuf) {
-        let _ = self.quick.send(QuickTask::Open(file));
+    pub fn open(&self, file: PathBuf, keep_in: Option<PathBuf>) {
+        let _ = self.quick.send(QuickTask::Open { file, keep_in });
     }
 
     /// Looks for the sticker, or at least its cutout, in the cache.
@@ -158,9 +165,8 @@ fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
     let cache = Cache::open();
     for task in tasks {
         tell(match task {
-            QuickTask::Open(file) => {
-                let opened = attempt(|| open(&file));
-                News::Opened(file, opened)
+            QuickTask::Open { file, keep_in } => {
+                News::Opened(attempt(|| open(file, keep_in.as_deref())))
             }
             QuickTask::Recall { id, recipe } => {
                 let memory = cache.as_ref().map(|cache| recall(cache, &recipe));
@@ -192,10 +198,15 @@ fn recall(cache: &Cache, recipe: &Recipe) -> Memory {
     }
 }
 
-fn open(file: &Path) -> Result<Opened> {
-    let source = Source::open(file)?;
+fn open(file: PathBuf, keep_in: Option<&Path>) -> Result<Opened> {
+    let source = Source::open(&file)?;
+    let file = match keep_in {
+        Some(folder) => keep_image(folder, &file).context("could not copy the image")?,
+        None => file,
+    };
     Ok(Opened {
-        image: cache::hash(&fs::read(file)?),
+        image: cache::hash(&fs::read(&file)?),
+        file,
         preview: source.preview(),
         length: source.length(),
         has_background: source.has_background(),
@@ -229,7 +240,7 @@ mod tests {
     fn problems_come_back_as_news() {
         let (sender, news) = mpsc::channel();
         let workers = Workers::start(move |item| sender.send(item).unwrap());
-        workers.open("missing.png".into());
+        workers.open("missing.png".into(), None);
         let recipe = Recipe {
             image: "missing".to_string(),
             options: Options::default(),
@@ -240,7 +251,7 @@ mod tests {
         let wait = || news.recv_timeout(Duration::from_secs(10)).unwrap();
         for item in [wait(), wait()] {
             match item {
-                News::Opened(_, result) => assert!(result.is_err()),
+                News::Opened(result) => assert!(result.is_err()),
                 News::CutOut(id, result) => assert!(id == 7 && result.is_err()),
                 _ => panic!("unexpected news"),
             }

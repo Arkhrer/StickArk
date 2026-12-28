@@ -45,19 +45,19 @@ pub struct Sticker {
 }
 
 impl Sticker {
-    pub fn new(id: i32, file: PathBuf, opened: &Opened) -> Self {
+    pub fn new(id: i32, name: String, opened: Opened) -> Self {
         let mut options = Options::default();
         options.timing.find_loop = opened.length > SHORT_ANIMATION;
         Self {
             id,
-            name: name_of(&file),
-            file,
+            name,
+            file: opened.file,
             animated: opened.length > 0,
             picture: to_slint(&opened.preview),
             thumbnail: thumbnail(&opened.preview),
             has_background: opened.has_background,
             recipe: Recipe {
-                image: opened.image.clone(),
+                image: opened.image,
                 options,
                 style: Style::default(),
             },
@@ -189,7 +189,7 @@ pub fn to_choices(options: &Options, style: &Style, has_background: bool) -> Cho
     }
 }
 
-fn name_of(file: &Path) -> String {
+pub fn name_of(file: &Path) -> String {
     file.file_stem()
         .unwrap_or_default()
         .to_string_lossy()
@@ -221,10 +221,11 @@ mod tests {
         let opened = Opened {
             image: "abc".to_string(),
             preview: RgbaImage::new(10, 10),
+            file: "cat.gif".into(),
             length: 5000,
             has_background: true,
         };
-        let mut sticker = Sticker::new(1, "cat.gif".into(), &opened);
+        let mut sticker = Sticker::new(1, "cat".to_string(), opened);
         let mut choices = to_choices(&sticker.recipe.options, &sticker.recipe.style, true);
         choices.method = 2;
         choices.outline = 20.0;
