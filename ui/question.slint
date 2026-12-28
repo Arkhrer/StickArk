@@ -1,0 +1,68 @@
+import { Button } from "controls.slint";
+import { Theme } from "theme.slint";
+
+export enum Answer { save, discard, cancel }
+
+/// Covers the window until the person decides about what was not saved.
+export component Question inherits Rectangle {
+    in property <string> text;
+    callback answered(Answer);
+
+    background: #00000080;
+
+    // nothing behind it can be clicked
+    TouchArea { }
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.answered(Answer.cancel);
+            } else if (event.text == Key.Return) {
+                root.answered(Answer.save);
+            }
+            return accept; // the keys are not for what is behind either
+        }
+
+        Rectangle {
+            width: min(440px, root.width - 32px);
+            height: card.preferred-height;
+            background: Theme.background;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            card := VerticalLayout {
+                padding: 20px;
+                spacing: 20px;
+
+                Text {
+                    text: root.text;
+                    color: Theme.foreground;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+
+                    Button {
+                        text: @tr("Cancel");
+                        clicked => { root.answered(Answer.cancel); }
+                    }
+
+                    Button {
+                        text: @tr("Do not save");
+                        clicked => { root.answered(Answer.discard); }
+                    }
+
+                    Button {
+                        text: @tr("Save");
+                        primary: true;
+                        clicked => { root.answered(Answer.save); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4,6 +4,7 @@ import { Button } from "controls.slint";
 import { Item, Status, StickerList } from "list.slint";
 import { Choices, OptionsPanel } from "options.slint";
 import { Preview } from "preview.slint";
+import { Answer, Question } from "question.slint";
 import { SavingBar } from "saving.slint";
 import { Brush, Editor, Spot } from "editor.slint";
 import { Timeline } from "timeline.slint";
@@ -12,7 +13,7 @@ import { Language } from "language.slint";
 import { LanguageChoice, Settings, SettingsWindow } from "settings.slint";
 import { Look, Theme } from "theme.slint";
 
-export { AboutWindow, ColorText, Language, LanguageChoice, Look, ReadColor, Settings, SettingsWindow, Theme }
+export { AboutWindow, Answer, ColorText, Language, LanguageChoice, Look, ReadColor, Settings, SettingsWindow, Theme }
 
 export component MainWindow inherits Window {
     in property <[Item]> items;
@@ -43,12 +44,16 @@ export component MainWindow inherits Window {
     in property <bool> corrected;
     in property <string> project-name; // empty while it has no file
     in property <bool> unsaved;
+    in property <bool> asking; // about what was not saved
     in-out property <string> pack-title;
     in-out property <string> author;
     in property <string> notice; // about the whole pack
     in property <bool> sticker-ready;
     in property <bool> pack-ready;
 
+    callback new-project();
+    callback open-project();
+    callback answered(Answer);
     callback save-project();
     callback save-project-as();
     callback add();
@@ -100,6 +105,18 @@ export component MainWindow inherits Window {
     MenuBar {
         Menu {
             title: @tr("File");
+
+            MenuItem {
+                title: @tr("New project");
+                shortcut: @keys(Control + N);
+                activated => { root.new-project(); }
+            }
+
+            MenuItem {
+                title: @tr("Open a project…");
+                shortcut: @keys(Control + Shift + O);
+                activated => { root.open-project(); }
+            }
 
             MenuItem {
                 title: @tr("Save the project");
@@ -341,6 +358,17 @@ export component MainWindow inherits Window {
                 save-sticker => { root.save-sticker(); }
                 save-pack => { root.save-pack(); }
             }
+        }
+    }
+
+    if root.asking: Question {
+        width: 100%;
+        height: 100%;
+        text: root.project-name == "" ? @tr("These stickers are not in any project yet. Save them before leaving?")
+            : @tr("Save the changes in “{}” before leaving?", root.project-name);
+        answered(answer) => {
+            shortcuts.focus();
+            root.answered(answer);
         }
     }
 }

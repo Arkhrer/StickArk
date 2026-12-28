@@ -503,3 +503,30 @@ msgstr "espere todas as imagens abrirem"
 
 msgid "could not read an image"
 msgstr "não foi possível ler uma imagem"
+
+msgid "New project"
+msgstr "Novo projeto"
+
+msgid "Open a project…"
+msgstr "Abrir um projeto…"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Do not save"
+msgstr "Não salvar"
+
+msgid "Save"
+msgstr "Salvar"
+
+msgid "These stickers are not in any project yet. Save them before leaving?"
+msgstr "Estes stickers ainda não estão em nenhum projeto. Salvar antes de sair deles?"
+
+msgid "Save the changes in “{}” before leaving?"
+msgstr "Salvar as mudanças em “{}” antes de sair dele?"
+
+msgid "it was saved by a newer version of StickArk"
+msgstr "ele foi salvo por uma versão mais nova do StickArk"
+
+msgid "Could not open {}: {}"
+msgstr "Não foi possível abrir {}: {}"

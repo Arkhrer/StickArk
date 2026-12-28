@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Display;
-use std::fs;
-use std::io::Cursor;
+use std::fs::{self, File};
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use crate::maker::{Cutout, Options, Timing};
 use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, file_name, write_pack};
 use crate::player::{PartPlayer, Player, StickerPlayer};
 use crate::project::{
-    self, Project, SavedSticker, correction_name, keep_correction, write_project,
+    self, Project, SavedSticker, correction_name, keep_correction, read_project, write_project,
 };
 use crate::session::{Session, Storage, write_whole};
 use crate::settings;
@@ -86,7 +86,13 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
         }
     });
     app.borrow_mut().restore();
-    app.borrow_mut().add(files);
+    let (projects, images): (Vec<_>, Vec<_>) =
+        files.iter().cloned().partition(|file| is_project(file));
+    app.borrow_mut().add(&images);
+    if let Some(project) = projects.first() {
+        // the session remembers it, and may be opened from another folder
+        leave_project(&app, Next::File(std::path::absolute(project)?));
+    }
 
     // every action does the same: changes the app and updates the window
     let action = |change: fn(&mut App)| {
@@ -110,13 +116,25 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
         let app = app.clone();
         move || save(app.clone(), App::pack_to_save)
     });
+    window.on_new_project({
+        let app = app.clone();
+        move || leave_project(&app, Next::New)
+    });
+    window.on_open_project({
+        let app = app.clone();
+        move || leave_project(&app, Next::Choose)
+    });
+    window.on_answered({
+        let app = app.clone();
+        move |answer| answer_question(&app, answer)
+    });
     window.on_save_project({
         let app = app.clone();
-        move || save_project(app.clone())
+        move || save_project(&app, None)
     });
     window.on_save_project_as({
         let app = app.clone();
-        move || save_project_as(app.clone())
+        move || save_project_as(&app, None)
     });
     window.on_add({
         let app = app.clone();
@@ -265,16 +283,63 @@ fn save(app: Rc<RefCell<App>>, prepare: fn(&App) -> Result<Document>) {
     slint::spawn_local(task).expect("the window is running");
 }
 
-/// Saves the project where it was before, or asks where the first time.
-fn save_project(app: Rc<RefCell<App>>) {
-    let file = app.borrow().file.clone();
-    match file {
-        Some(file) => app.borrow_mut().save_project(&file),
-        None => save_project_as(app),
+/// Where to go after leaving the current project.
+enum Next {
+    New,
+    /// Another project, still to be chosen.
+    Choose,
+    File(PathBuf),
+}
+
+/// Goes to another project, unless there is something to save first. Then it
+/// only asks; see `answer_question`.
+fn leave_project(app: &Rc<RefCell<App>>, next: Next) {
+    let project = app.borrow().project();
+    if app.borrow().is_unsaved(&project) {
+        app.borrow_mut().ask(Some(next));
+    } else {
+        go_to(app, next);
     }
 }
 
-fn save_project_as(app: Rc<RefCell<App>>) {
+fn answer_question(app: &Rc<RefCell<App>>, answer: Answer) {
+    let next = app.borrow_mut().ask(None);
+    match (answer, next) {
+        (Answer::Save, next) => save_project(app, next),
+        (Answer::Discard, Some(next)) => go_to(app, next),
+        _ => {}
+    }
+}
+
+fn go_to(app: &Rc<RefCell<App>>, next: Next) {
+    match next {
+        Next::New => app.borrow_mut().start_project(),
+        Next::File(file) => app.borrow_mut().open_project(&file),
+        Next::Choose => {
+            let app = app.clone();
+            let dialog =
+                AsyncFileDialog::new().add_filter(tr("StickArk project"), &[project::EXTENSION]);
+            let task = async move {
+                if let Some(file) = dialog.pick_file().await {
+                    app.borrow_mut().open_project(file.path());
+                }
+            };
+            slint::spawn_local(task).expect("the window is running");
+        }
+    }
+}
+
+/// Saves the project where it was before, or asks where the first time. If it
+/// works, goes to the next one.
+fn save_project(app: &Rc<RefCell<App>>, next: Option<Next>) {
+    let file = app.borrow().file.clone();
+    match file {
+        Some(file) => save_project_to(app, &file, next),
+        None => save_project_as(app, next),
+    }
+}
+
+fn save_project_as(app: &Rc<RefCell<App>>, next: Option<Next>) {
     let name = match app.borrow().title.trim() {
         "" => tr("Untitled").to_string(),
         title => file_name(title),
@@ -285,13 +350,27 @@ fn save_project_as(app: Rc<RefCell<App>>) {
     if let Some(folder) = app.borrow().file.as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(folder);
     }
+    let app = app.clone();
     let task = async move {
         if let Some(file) = dialog.save_file().await {
             let file = with_extension(file.path(), project::EXTENSION);
-            app.borrow_mut().save_project(&file);
+            save_project_to(&app, &file, next);
         }
     };
     slint::spawn_local(task).expect("the window is running");
+}
+
+fn save_project_to(app: &Rc<RefCell<App>>, file: &Path, next: Option<Next>) {
+    let saved = app.borrow_mut().save_project(file);
+    if let (true, Some(next)) = (saved, next) {
+        go_to(app, next);
+    }
+}
+
+/// Whether a file is a project, by its name.
+pub fn is_project(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|end| end.eq_ignore_ascii_case(project::EXTENSION))
 }
 
 /// An image waiting to be opened.
@@ -379,6 +458,8 @@ struct App {
     file: Option<PathBuf>,
     /// The project as it is in that file; `None` if not known.
     saved: Option<Project>,
+    /// Where to go once the person answers about what was not saved.
+    next: Option<Next>,
     /// Where the images and the corrections are kept.
     images: PathBuf,
     /// `None` if this window is not to be remembered.
@@ -435,6 +516,7 @@ impl App {
             opening: None,
             file: None,
             saved: None,
+            next: None,
             images: std::env::temp_dir().join("stickark-images"),
             storage: None,
             last_saved: Session::default(),
@@ -483,9 +565,14 @@ impl App {
                 return self.say(format!("{error:#}"));
             }
         };
-        let project = &session.project;
         self.file = session.file.clone();
-        self.saved = (!session.unsaved).then(|| project.clone());
+        self.saved = (!session.unsaved).then(|| session.project.clone());
+        self.show_project_of(&session.project);
+        self.last_saved = session;
+    }
+
+    /// Puts a project in the window, which must be empty.
+    fn show_project_of(&mut self, project: &Project) {
         self.title = project.title.clone();
         self.author = project.author.clone();
         let stickers = project.stickers.iter().enumerate();
@@ -494,9 +581,57 @@ impl App {
                 image: PendingImage::Saved(sticker.clone()),
                 select: index == 0,
             }));
-        self.last_saved = session;
         self.give_work();
         self.show_all();
+    }
+
+    /// Shows the question about what was not saved, or hides it. Returns where
+    /// the previous one was going.
+    fn ask(&mut self, next: Option<Next>) -> Option<Next> {
+        if let Some(window) = self.window.upgrade() {
+            window.set_asking(next.is_some());
+        }
+        std::mem::replace(&mut self.next, next)
+    }
+
+    /// An empty project. The author is probably the same.
+    fn start_project(&mut self) {
+        let project = Project {
+            author: self.author.clone(),
+            ..Project::default()
+        };
+        self.replace_project(project, None);
+    }
+
+    fn open_project(&mut self, file: &Path) {
+        let opened = File::open(file)
+            .map_err(anyhow::Error::from)
+            .and_then(|content| read_project(BufReader::new(content), &self.images));
+        match opened {
+            Ok(project) => self.replace_project(project, Some(file.to_path_buf())),
+            Err(error) => {
+                let error = format!("{error:#}");
+                self.say(tr_with("Could not open {}: {}", &[&file.display(), &error]));
+            }
+        }
+    }
+
+    fn replace_project(&mut self, project: Project, file: Option<PathBuf>) {
+        if self.cutting.is_some() {
+            self.workers.cancel();
+        }
+        self.stop_editing();
+        self.stop_playing();
+        self.drag = None;
+        self.unrolled = None;
+        self.selected = None;
+        self.stickers.clear();
+        self.to_open.clear();
+        self.opening = None; // when that image arrives, nobody will want it
+        self.notice.clear();
+        self.file = file;
+        self.show_project_of(&project);
+        self.saved = Some(project);
     }
 
     /// The project as it is now, with what is still being opened.
@@ -528,8 +663,10 @@ impl App {
         }
     }
 
-    fn save_project(&mut self, file: &Path) {
+    /// Returns whether it worked.
+    fn save_project(&mut self, file: &Path) -> bool {
         let saved = self.write_project(file);
+        let worked = saved.is_ok();
         self.say(match saved {
             Ok(()) => tr_with("Saved to {}", &[&file.display()]),
             Err(error) => {
@@ -537,6 +674,7 @@ impl App {
                 tr_with("Could not save {}: {}", &[&file.display(), &error])
             }
         });
+        worked
     }
 
     fn write_project(&mut self, file: &Path) -> Result<()> {

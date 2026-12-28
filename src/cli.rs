@@ -99,7 +99,8 @@ struct Args {
 
 pub fn run() -> Result<()> {
     let args = Args::parse();
-    if args.window || args.files.is_empty() {
+    let projects = args.files.iter().any(|file| window::is_project(file));
+    if args.window || args.files.is_empty() || projects {
         return window::run(&args.files);
     }
     let Some((output, inputs @ [_, ..])) = args.files.split_last() else {

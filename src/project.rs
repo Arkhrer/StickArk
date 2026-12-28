@@ -7,14 +7,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Cursor, Seek, Write};
+use std::io::{Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Deserializer, Serialize};
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::cache::hash;
 use crate::correction::Correction;
@@ -80,8 +80,9 @@ pub struct SavedSticker {
     pub correction: Option<PathBuf>,
 }
 
-/// What is written in the project file. `P` is a borrowed project when writing.
-#[derive(Serialize)]
+/// What is written in the project file. `P` is a borrowed project when writing,
+/// and one of our own when reading.
+#[derive(Deserialize, Serialize)]
 struct Contents<P> {
     version: u32,
     #[serde(flatten)]
@@ -114,14 +115,55 @@ pub fn write_project(
     Ok(())
 }
 
+/// Reads a project file and puts its images and corrections in the folder.
+///
+/// The file may come from anyone, so the names in it are only used to find
+/// things inside it: in the folder, each file gets its name from the content.
+pub fn read_project(file: impl Read + Seek, images: &Path) -> Result<Project> {
+    #[derive(Deserialize)]
+    struct Stamp {
+        version: u32,
+    }
+
+    let mut zip = ZipArchive::new(file)?;
+    let mut read = |name: &Path| -> Result<Vec<u8>> {
+        let mut content = Vec::new();
+        zip.by_name(&name.to_string_lossy())?
+            .read_to_end(&mut content)?;
+        Ok(content)
+    };
+    let text = read(Path::new(CONTENTS))?;
+    // first, since a newer file may have things that this version cannot read
+    let stamp: Stamp = serde_json::from_slice(&text)?;
+    ensure!(
+        stamp.version <= VERSION,
+        tr("it was saved by a newer version of StickArk")
+    );
+    let Contents { mut project, .. } = serde_json::from_slice::<Contents<Project>>(&text)?;
+    for sticker in &mut project.stickers {
+        let copy = keep_content(images, &read(&sticker.image)?, &sticker.image)?;
+        sticker.image = copy.file_name().unwrap_or_default().into();
+        if let Some(name) = &mut sticker.correction {
+            let correction = Correction::from_png(&read(name)?)?;
+            keep_correction(images, &correction)?;
+            *name = correction_name(&correction);
+        }
+    }
+    Ok(project)
+}
+
 /// Copies an image to the folder and returns where it went. The name comes from
 /// the content, so the same image is never copied twice.
 pub fn keep_image(images: &Path, original: &Path) -> Result<PathBuf> {
-    let content = fs::read(original)?;
+    keep_content(images, &fs::read(original)?, original)
+}
+
+/// `original` is only for the extension.
+fn keep_content(images: &Path, content: &[u8], original: &Path) -> Result<PathBuf> {
     let extension = original.extension().unwrap_or_default();
-    let copy = images.join(hash(&content)).with_extension(extension);
+    let copy = images.join(hash(content)).with_extension(extension);
     if !copy.exists() {
-        write_whole(&copy, &content)?;
+        write_whole(&copy, content)?;
     }
     Ok(copy)
 }
@@ -215,7 +257,7 @@ mod tests {
         let mut file = Cursor::new(Vec::new());
         write_project(&mut file, &project, &folder).unwrap();
 
-        let zip = zip::ZipArchive::new(file).unwrap();
+        let zip = ZipArchive::new(file).unwrap();
         let names: Vec<String> = zip
             .file_names()
             .map(|name| name.unwrap().into_owned())
@@ -223,5 +265,63 @@ mod tests {
         assert_eq!(names, ["project.json", "a.png", "b.gif"]);
         fs::remove_dir_all(&folder).unwrap();
         assert!(write_project(Cursor::new(Vec::new()), &project, &folder).is_err());
+    }
+
+    #[test]
+    fn opens_in_another_computer() {
+        let (here, there) = (empty_folder("here"), empty_folder("there"));
+        fs::write(here.join("original.png"), "image").unwrap();
+        let image = keep_image(&here, &here.join("original.png")).unwrap();
+        let mut project = Project {
+            title: "Oguri".to_string(),
+            author: "Ark".to_string(),
+            stickers: vec![saved(image.file_name().unwrap().to_str().unwrap())],
+        };
+        project.stickers[0].options.treatment.reduce_noise = true;
+        project.stickers[0].style.shadow = Shadow::Hard;
+        let mut file = Cursor::new(Vec::new());
+        write_project(&mut file, &project, &here).unwrap();
+
+        assert_eq!(read_project(file, &there).unwrap(), project);
+        let copy = there.join(&project.stickers[0].image);
+        assert_eq!(fs::read(copy).unwrap(), b"image");
+        fs::remove_dir_all(&here).unwrap();
+        fs::remove_dir_all(&there).unwrap();
+    }
+
+    /// A project file with any text as its contents, and one image.
+    fn forged(text: &str, image: &str) -> Cursor<Vec<u8>> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [(CONTENTS, text), (image, "image")] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn a_file_cannot_write_outside_the_folder() {
+        let folder = empty_folder("outside");
+        let images = folder.join("images");
+        fs::create_dir_all(&images).unwrap();
+        let text = r#"{"version": 1, "stickers": [{"image": "../evil.png", "name": "a"}]}"#;
+        let project = read_project(forged(text, "../evil.png"), &images).unwrap();
+
+        assert!(!folder.join("evil.png").exists());
+        assert_eq!(project.stickers[0].image.components().count(), 1);
+        assert!(images.join(&project.stickers[0].image).exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_understand() {
+        let folder = empty_folder("newer");
+        let open = |text| read_project(forged(text, "a.png"), &folder);
+        assert!(open(r#"{"version": 1}"#).is_ok());
+        let error = open(r#"{"version": 2, "stickers": "another way"}"#).unwrap_err();
+        assert!(error.to_string().contains("newer version"));
+        assert!(open(r#"{"version": 1, "stickers": [{"image": "b.png", "name": "b"}]}"#).is_err());
+        assert!(read_project(Cursor::new(b"not a zip"), &folder).is_err());
+        fs::remove_dir_all(&folder).unwrap();
     }
 }
