@@ -74,7 +74,40 @@ impl<T: Copy> Grid<T> {
     }
 }
 
+impl<T: Copy + Send + Sync> Grid<T> {
+    /// Another size, taking for each pixel the value of the nearest one.
+    pub fn resize(&self, width: u32, height: u32) -> Self {
+        let nearest = |position, to, from| {
+            let position = (position as f32 + 0.5) * from as f32 / to as f32;
+            (position as u32).min(from - 1)
+        };
+        Self::from_fn(width, height, |x, y| {
+            self.get(
+                nearest(x, width, self.width),
+                nearest(y, height, self.height),
+            )
+        })
+    }
+}
+
 impl Grid<f32> {
+    /// Another size, with gradual changes from one value to the next.
+    pub fn resize_smoothly(&self, width: u32, height: u32) -> Self {
+        // the two closest values, and how close the second one is
+        let around = |position, to, from| {
+            let position = (position as f32 + 0.5) * from as f32 / to as f32 - 0.5;
+            let position = position.clamp(0.0, (from - 1) as f32);
+            let first = position as u32;
+            (first, (first + 1).min(from - 1), position.fract())
+        };
+        Self::from_fn(width, height, |x, y| {
+            let (left, right, across) = around(x, width, self.width);
+            let (top, bottom, down) = around(y, height, self.height);
+            let row = |y| self.get(left, y) * (1.0 - across) + self.get(right, y) * across;
+            row(top) * (1.0 - down) + row(bottom) * down
+        })
+    }
+
     /// The largest value within `radius` pixels of each pixel. Light areas
     /// grow and dark ones shrink.
     pub fn max_around(&self, radius: u32) -> Self {
@@ -196,6 +229,19 @@ mod tests {
         let sum = a.combine(&b, |number, flag| if flag { number + 5 } else { number });
 
         assert_eq!(sum, Grid::from_fn(2, 1, |x, _| x * 6));
+    }
+
+    #[test]
+    fn changes_size() {
+        let grid = Grid::from_fn(4, 2, |x, _| if x < 2 { 0.0 } else { 1.0 });
+
+        assert_eq!(grid.resize(8, 4).values().sum::<f32>(), 16.0);
+        assert_eq!(grid.resize(2, 1), Grid::from_fn(2, 1, |x, _| x as f32));
+        let smooth = grid.resize_smoothly(8, 4);
+        assert_eq!(
+            [0, 3, 4, 7].map(|x| smooth.get(x, 1)),
+            [0.0, 0.25, 0.75, 1.0]
+        );
     }
 
     #[test]

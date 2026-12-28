@@ -49,8 +49,20 @@ pub fn keep_regions(
     neighbors: Neighbors,
     keep: impl Fn(&[(u32, u32)]) -> bool,
 ) -> Mask {
-    let size = mask.size();
     let mut kept = mask.map(|_| false);
+    visit_regions(mask, neighbors, |region| {
+        if keep(region) {
+            for &(x, y) in region {
+                kept.set(x, y, true);
+            }
+        }
+    });
+    kept
+}
+
+/// Calls `visit` with the pixels of each region.
+pub fn visit_regions(mask: &Mask, neighbors: Neighbors, mut visit: impl FnMut(&[(u32, u32)])) {
+    let size = mask.size();
     let mut unvisited = mask.clone();
 
     for y in 0..size.1 {
@@ -71,14 +83,9 @@ pub fn keep_regions(
                     }
                 }
             }
-            if keep(&region) {
-                for (x, y) in region {
-                    kept.set(x, y, true);
-                }
-            }
+            visit(&region);
         }
     }
-    kept
 }
 
 #[cfg(test)]

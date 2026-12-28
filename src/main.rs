@@ -2,6 +2,8 @@ mod background;
 mod cache;
 mod cleanup;
 mod cli;
+#[allow(dead_code)] // until the brush uses it
+mod correction;
 mod distance;
 mod edge_colors;
 mod engine;
@@ -21,7 +23,6 @@ mod player;
 mod prepare;
 mod regions;
 mod restore;
-#[cfg_attr(not(test), expect(dead_code))] // until the brush uses it
 mod separate;
 mod session;
 mod shadow;
