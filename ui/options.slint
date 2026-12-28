@@ -13,7 +13,7 @@ export struct Choices {
     // these are fast
     line: float,
     outline: float,
-    shadow: bool,
+    shadow: int, // the position in the list below
 }
 
 component Heading inherits Text {
@@ -151,11 +151,12 @@ export component OptionsPanel inherits ScrollArea {
             edited => { root.edited(); }
         }
 
-        CheckBox {
-            text: @tr("Soft shadow");
+        ComboBox {
+            label: @tr("Shadow");
             enabled: root.enabled;
-            checked <=> root.choices.shadow;
-            toggled => { root.edited(); }
+            model: [@tr("No shadow"), @tr("Soft shadow"), @tr("Hard shadow")];
+            current-index <=> root.choices.shadow;
+            selected => { root.edited(); }
         }
 
         Button {

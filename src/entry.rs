@@ -12,12 +12,14 @@ use crate::correction::Correction;
 use crate::maker::{Cutout, Options, Recipe, Timing};
 use crate::pack::FinishedSticker;
 use crate::picture::Treatment;
+use crate::shadow::Shadow;
 use crate::sticker::Style;
 use crate::window::Choices;
 use crate::worker::{Memory, Opened};
 
-/// In the order of the list in ui/options.slint.
+// In the order of the lists in ui/options.slint.
 const METHODS: [Method; 4] = [Method::Ben3, Method::Birefnet, Method::Isnet, Method::Vote];
+const SHADOWS: [Shadow; 3] = [Shadow::None, Shadow::Soft, Shadow::Hard];
 const THUMBNAIL_SIZE: u32 = 128;
 /// Longer animations start with their best loop, in milliseconds.
 const SHORT_ANIMATION: u32 = 3000;
@@ -97,7 +99,10 @@ impl Sticker {
         self.set_style(Style {
             line: choices.line as u32,
             outline: choices.outline as u32,
-            shadow: choices.shadow,
+            shadow: SHADOWS
+                .get(choices.shadow as usize)
+                .copied()
+                .unwrap_or_default(),
         });
     }
 
@@ -242,6 +247,7 @@ pub fn to_choices(options: &Options, style: &Style, has_background: bool) -> Cho
     let method = METHODS
         .iter()
         .position(|&method| Some(method) == treatment.method);
+    let shadow = SHADOWS.iter().position(|&shadow| shadow == style.shadow);
     Choices {
         remove_background: has_background && treatment.method.is_some(),
         method: method.unwrap_or(0) as i32,
@@ -251,7 +257,7 @@ pub fn to_choices(options: &Options, style: &Style, has_background: bool) -> Cho
         enlarge: treatment.enlarge,
         line: style.line as f32,
         outline: style.outline as f32,
-        shadow: style.shadow,
+        shadow: shadow.unwrap_or(0) as i32,
     }
 }
 
@@ -301,9 +307,11 @@ mod tests {
         let mut choices = to_choices(&sticker.recipe.options, &sticker.recipe.style, true);
         choices.method = 2;
         choices.outline = 20.0;
+        choices.shadow = 2;
         sticker.apply(&choices);
 
         assert_eq!(sticker.recipe.options.treatment.method, Some(Method::Isnet));
+        assert_eq!(sticker.recipe.style.shadow, Shadow::Hard);
         assert!(sticker.recipe.options.timing.find_loop); // was not touched
         assert_eq!(
             to_choices(&sticker.recipe.options, &sticker.recipe.style, true),

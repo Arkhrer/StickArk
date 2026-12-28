@@ -8,7 +8,7 @@ use crate::paint::{BLACK, WHITE, paint_behind};
 use crate::prepare::{
     Bounds, DRAWING_SCALE, center_on_canvas, crop, premultiply, shrink_to_sticker, unpremultiply,
 };
-use crate::shadow::add_soft_shadow;
+use crate::shadow::Shadow;
 
 const MARGIN: u32 = 16; // free space around the outline, for the shadow
 
@@ -18,7 +18,8 @@ const MARGIN: u32 = 16; // free space around the outline, for the shadow
 pub struct Style {
     pub line: u32,
     pub outline: u32,
-    pub shadow: bool,
+    #[serde(deserialize_with = "Shadow::read")]
+    pub shadow: Shadow,
 }
 
 impl Default for Style {
@@ -26,7 +27,7 @@ impl Default for Style {
         Self {
             line: 2,
             outline: 14,
-            shadow: true,
+            shadow: Shadow::Soft,
         }
     }
 }
@@ -51,9 +52,7 @@ pub fn draw(cutout: &RgbaImage, bounds: Bounds, style: &Style) -> RgbaImage {
         let outline = outline(&solid, line_width + outline_width);
         paint_behind(&mut drawing, WHITE, &outline);
     }
-    if style.shadow {
-        add_soft_shadow(&mut drawing, scale);
-    }
+    style.shadow.paint(&mut drawing, scale);
     unpremultiply(&shrink_to_sticker(&drawing))
 }
 
@@ -71,7 +70,7 @@ mod tests {
         let style = Style {
             line: 0,
             outline: 0,
-            shadow: false,
+            shadow: Shadow::None,
         };
         let sticker = draw(&red_square(), (0, 0, 49, 49), &style);
 

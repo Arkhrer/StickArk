@@ -12,6 +12,7 @@ use crate::engine::Processor;
 use crate::maker::{Maker, Options, Source, Timing};
 use crate::pack::{AnimationInfo, FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::picture::Treatment;
+use crate::shadow::Shadow;
 use crate::sticker::Style;
 use crate::window;
 
@@ -58,9 +59,9 @@ struct Args {
     /// Width of the white outline, in pixels (0 for none)
     #[arg(long, default_value_t = Style::default().outline, value_parser = clap::value_parser!(u32).range(0..=60))]
     outline: u32,
-    /// Leave out the soft shadow
-    #[arg(long)]
-    no_shadow: bool,
+    /// The shadow behind the sticker
+    #[arg(long, value_enum, default_value_t = Style::default().shadow)]
+    shadow: Shadow,
     /// Leave the background of the image alone
     #[arg(long)]
     keep_background: bool,
@@ -150,7 +151,7 @@ fn make(args: &Args, sources: Vec<Source>) -> Result<Vec<FinishedSticker>> {
     let style = Style {
         line: args.line,
         outline: args.outline,
-        shadow: !args.no_shadow,
+        shadow: args.shadow,
     };
     let mut maker = Maker::new(processor, Arc::new(show_progress));
     let stickers = maker.make(sources, &options(args), &style)?;

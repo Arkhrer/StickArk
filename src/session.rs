@@ -167,6 +167,7 @@ fn write_whole(path: &Path, content: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shadow::Shadow;
 
     fn empty_storage(name: &str) -> Storage {
         let folder = std::env::temp_dir().join(format!("stickark-{name}-{}", std::process::id()));
@@ -220,6 +221,17 @@ mod tests {
         assert_eq!(session.stickers[0].style.line, 5);
         assert_eq!(session.stickers[0].style.outline, Style::default().outline);
         assert_eq!(session.stickers[0].options, Options::default());
+    }
+
+    #[test]
+    fn the_shadow_used_to_be_on_or_off() {
+        let read = |shadow: &str| {
+            let style: Style = serde_json::from_str(&format!(r#"{{"shadow": {shadow}}}"#)).unwrap();
+            style.shadow
+        };
+        assert_eq!(read("true"), Shadow::Soft);
+        assert_eq!(read("false"), Shadow::None);
+        assert_eq!(read(r#""hard""#), Shadow::Hard);
     }
 
     #[test]
