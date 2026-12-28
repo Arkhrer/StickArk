@@ -13,17 +13,16 @@ use anyhow::Result;
 
 /// The name of the folder in `lang`. It is not `pt_BR` because Slint would not
 /// find out that the decimals have a comma.
-const PORTUGUESE: &str = "pt";
+pub const PORTUGUESE: &str = "pt";
+pub const ENGLISH: &str = "en";
 static TRANSLATIONS: LazyLock<HashMap<&str, &str>> =
     LazyLock::new(|| read(include_str!("../lang/pt/LC_MESSAGES/stickark.po")));
 static IN_PORTUGUESE: AtomicBool = AtomicBool::new(false);
 
-/// Uses the language that Slint chose. There must be a window already.
-pub fn follow(code: &str) -> Result<()> {
-    if code == PORTUGUESE {
-        slint::select_bundled_translation(PORTUGUESE)?; // for the comma
-        IN_PORTUGUESE.store(true, Ordering::Relaxed);
-    }
+/// Changes the language: "en" or "pt". There must be a window already.
+pub fn use_language(code: &str) -> Result<()> {
+    slint::select_bundled_translation(code)?;
+    IN_PORTUGUESE.store(code == PORTUGUESE, Ordering::Relaxed);
     Ok(())
 }
 
@@ -91,8 +90,9 @@ mod tests {
     use std::collections::HashSet;
     use std::fs;
 
-    /// These come from Slint itself: the menu of its text fields.
-    const FROM_SLINT: [&str; 2] = ["Redo", "Select All"];
+    /// These come from Slint itself: the menu of its text fields, and the
+    /// credits.
+    const FROM_SLINT: [&str; 3] = ["Redo", "Select All", "Version {}"];
 
     /// The first text after each `call` in the files of a folder.
     fn texts_in(folder: &str, call: &str) -> HashSet<String> {

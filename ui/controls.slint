@@ -19,6 +19,18 @@ import {
 } from "neutro.slint";
 import { Theme } from "theme.slint";
 
+/// The title of a group of options.
+export component Heading inherits Text {
+    in property <string> title;
+
+    text: Theme.neutro ? root.title.to-uppercase() : root.title;
+    color: Theme.neutro ? Theme.secondary : Theme.foreground;
+    font-family: Theme.number-font;
+    font-size: Theme.neutro ? 11px : 1rem;
+    font-weight: Theme.neutro ? 400 : 600;
+    letter-spacing: Theme.neutro ? 1.3px : 0px;
+}
+
 export component Button inherits HorizontalLayout {
     in property <string> text;
     in property <string> label: root.text; // for screen readers

@@ -17,7 +17,6 @@ use crate::correction::Correction;
 use crate::language::tr;
 use crate::maker::Options;
 use crate::sticker::Style;
-use crate::window::Look;
 
 const SESSION: &str = "session.json";
 const BROKEN: &str = "session.broken.json";
@@ -28,8 +27,6 @@ pub struct Session {
     /// The still pack and the animated one.
     pub titles: [String; 2],
     pub author: String,
-    /// The theme of the window.
-    pub look: Look,
     pub stickers: Vec<SavedSticker>,
 }
 
@@ -158,7 +155,7 @@ pub fn keep_correction(images: &Path, correction: &Correction) -> Result<()> {
 
 /// Writes beside the file and then replaces it, so that it is never left
 /// incomplete if the program or the computer stops in the middle.
-fn write_whole(path: &Path, content: &[u8]) -> Result<()> {
+pub fn write_whole(path: &Path, content: &[u8]) -> Result<()> {
     let partial = path.with_extension("part");
     fs::write(&partial, content)?;
     fs::rename(&partial, path)?;
@@ -193,7 +190,6 @@ mod tests {
 
         let mut session = Session {
             author: "Ark".to_string(),
-            look: Look::NothingNeutro,
             stickers: vec![saved("images/cat.png".into())],
             ..Session::default()
         };
@@ -218,7 +214,6 @@ mod tests {
     fn old_files_may_have_fewer_fields() {
         let text = r#"{"stickers": [{"image": "a.png", "name": "a", "style": {"line": 5}}]}"#;
         let session: Session = serde_json::from_str(text).unwrap();
-        assert_eq!(session.look, Look::Standard);
         assert_eq!(session.stickers[0].style.line, 5);
         assert_eq!(session.stickers[0].style.outline, Style::default().outline);
         assert_eq!(session.stickers[0].options, Options::default());

@@ -8,9 +8,10 @@ import { Brush, Editor, Spot } from "editor.slint";
 import { Timeline } from "timeline.slint";
 import { ColorText, ReadColor } from "color.slint";
 import { Language } from "language.slint";
+import { LanguageChoice, Settings, SettingsWindow } from "settings.slint";
 import { Look, Theme } from "theme.slint";
 
-export { ColorText, Language, Look, ReadColor, Theme }
+export { ColorText, Language, LanguageChoice, Look, ReadColor, Settings, SettingsWindow, Theme }
 
 export component MainWindow inherits Window {
     in property <[Item]> items;
@@ -56,7 +57,7 @@ export component MainWindow inherits Window {
     callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
-    callback theme-chosen();
+    callback open-settings();
     callback part-grabbed();
     callback part-start-moved(float);
     callback part-end-moved(float);
@@ -99,6 +100,11 @@ export component MainWindow inherits Window {
         KeyBinding {
             keys: @keys(Control + V);
             activated => { root.paste(); }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + Comma);
+            activated => { root.open-settings(); }
         }
 
         KeyBinding {
@@ -200,7 +206,7 @@ export component MainWindow inherits Window {
                     use-options-on-all => { root.use-options-on-all(); }
                     use-style-on-all => { root.use-style-on-all(); }
                     reset-style => { root.reset-style(); }
-                    theme-chosen => { root.theme-chosen(); }
+                    open-settings => { root.open-settings(); }
                 }
             }
 

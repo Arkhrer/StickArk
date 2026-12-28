@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use rfd::AsyncFileDialog;
-use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 
 use crate::color::{read_color, write_color};
 use crate::correction::{Canvas, Correction, Stroke};
@@ -25,6 +25,7 @@ use crate::maker::{Cutout, Options, Timing};
 use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::player::{PartPlayer, Player, StickerPlayer};
 use crate::session::{SavedSticker, Session, Storage, correction_name, keep_correction};
+use crate::settings;
 use crate::sticker::Style;
 use crate::strip::Strip;
 use crate::timing::Side;
@@ -39,8 +40,31 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Opens the window with some images and waits until it is closed.
 pub fn run(files: &[PathBuf]) -> Result<()> {
     let window = MainWindow::new()?;
-    language::follow(&window.global::<Language>().get_code())?;
-    let app = Rc::new(RefCell::new(App::new(&window)));
+    let settings_window = SettingsWindow::new()?;
+    // nothing was chosen yet, so this is the language of the system
+    let system_language = window.global::<Language>().get_code();
+    let settings = settings::load();
+    let apply = {
+        let windows = (window.as_weak(), settings_window.as_weak());
+        move |settings: &Settings| -> Result<()> {
+            language::use_language(match settings.language {
+                LanguageChoice::System => &system_language,
+                LanguageChoice::English => language::ENGLISH,
+                LanguageChoice::Portuguese => language::PORTUGUESE,
+            })?;
+            // each window has its own `Theme`
+            if let (Some(main), Some(other)) = (windows.0.upgrade(), windows.1.upgrade()) {
+                main.global::<Theme>().invoke_use(settings.look);
+                other.global::<Theme>().invoke_use(settings.look);
+            }
+            Ok(())
+        }
+    };
+    apply(&settings)?;
+    settings_window.set_settings(settings.clone());
+    settings_window.set_version(env!("CARGO_PKG_VERSION").into());
+
+    let app = Rc::new(RefCell::new(App::new(&window, settings)));
     let text = window.global::<ColorText>();
     text.on_write(|color| write_color(from_slint_color(color)).into());
     text.on_read(|text| {
@@ -64,7 +88,6 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_use_options_on_all(action(App::use_options_on_all));
     window.on_use_style_on_all(action(App::use_style_on_all));
     window.on_reset_style(action(App::reset_style));
-    window.on_theme_chosen(action(App::read_look));
     window.on_pack_edited(action(App::read_pack_names));
     window.on_news_arrived(action(App::read_news));
     window.on_next_frame(action(App::play_next_frame));
@@ -103,9 +126,48 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_pause(with(&app, App::pause));
     window.on_show_tab(with(&app, App::show_tab));
     window.on_save_session(action(App::save_session));
+
+    settings_window.on_edited({
+        let (app, window) = (app.clone(), settings_window.as_weak());
+        move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let settings = window.get_settings();
+            let applied = apply(&settings);
+            app.borrow_mut().change_settings(settings, applied);
+        }
+    });
+    settings_window.on_dismiss({
+        let window = settings_window.as_weak();
+        move || hide(&window)
+    });
+    window.on_open_settings({
+        let (app, window) = (app.clone(), settings_window.as_weak());
+        move || {
+            let shown = window.upgrade().map_or(Ok(()), |window| window.show());
+            if let Err(error) = shown {
+                app.borrow_mut().say(error.to_string());
+            }
+        }
+    });
+    // the program only ends when no window is left
+    window.window().on_close_requested({
+        let window = settings_window.as_weak();
+        move || {
+            hide(&window);
+            CloseRequestResponse::HideWindow
+        }
+    });
     window.run()?;
     app.borrow_mut().save_session();
     Ok(())
+}
+
+fn hide(window: &slint::Weak<SettingsWindow>) {
+    if let Some(window) = window.upgrade() {
+        let _ = window.hide(); // it only fails if there is no window at all
+    }
 }
 
 /// An action that takes a value from the window.
@@ -229,8 +291,7 @@ struct App {
     /// One title for the still pack and another for the animated one.
     titles: [String; 2],
     author: String,
-    /// The theme of the window.
-    look: Look,
+    settings: Settings,
     notice: String,
     playing: Option<Playing>,
     paused: bool,
@@ -260,7 +321,7 @@ struct App {
 }
 
 impl App {
-    fn new(window: &MainWindow) -> Self {
+    fn new(window: &MainWindow, settings: Settings) -> Self {
         let items = Rc::new(VecModel::default());
         window.set_items(items.clone().into());
         // without images, the panel shows the standard choices
@@ -285,7 +346,7 @@ impl App {
             selected: None,
             titles: Default::default(),
             author: String::new(),
-            look: Look::default(),
+            settings,
             notice: String::new(),
             playing: None,
             paused: false,
@@ -349,10 +410,6 @@ impl App {
         };
         self.titles = session.titles.clone();
         self.author = session.author.clone();
-        self.look = session.look;
-        if let Some(window) = self.window.upgrade() {
-            window.global::<Theme>().invoke_use(self.look);
-        }
         let stickers = session.stickers.iter().enumerate();
         self.to_open
             .extend(stickers.map(|(index, sticker)| Pending {
@@ -381,7 +438,6 @@ impl App {
         Session {
             titles: self.titles.clone(),
             author: self.author.clone(),
-            look: self.look,
             stickers: opened.chain(pending).collect(),
         }
     }
@@ -533,12 +589,14 @@ impl App {
         self.show_pack();
     }
 
-    /// Remembers the theme that was chosen. The window has already changed.
-    fn read_look(&mut self) {
-        if let Some(window) = self.window.upgrade() {
-            self.look = window.global::<Theme>().get_look();
+    /// Remembers the new settings, which the windows are already following.
+    fn change_settings(&mut self, settings: Settings, applied: Result<()>) {
+        self.notice.clear(); // it may be in the other language
+        if let Err(error) = applied.and_then(|()| settings::save(&settings)) {
+            self.notice = format!("{}: {error:#}", tr("could not save the settings"));
         }
-        self.save_session_soon();
+        self.settings = settings;
+        self.show_all(); // to write the messages again
     }
 
     fn say(&mut self, notice: String) {

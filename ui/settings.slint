@@ -1,0 +1,130 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Button, ComboBox, Heading } from "controls.slint";
+import { Look, Theme } from "theme.slint";
+
+@rust-attr(derive(serde::Deserialize, serde::Serialize))
+@rust-attr(serde(rename_all = "kebab-case"))
+export enum LanguageChoice { system, english, portuguese }
+
+/// What a person can choose about the program, whatever the sticker. What is
+/// missing in a saved file is off, or the first of the list.
+@rust-attr(derive(serde::Deserialize, serde::Serialize))
+@rust-attr(serde(default))
+export struct Settings {
+    look: Look,
+    language: LanguageChoice,
+}
+
+component Field inherits HorizontalLayout {
+    in property <string> label;
+
+    spacing: 12px;
+
+    Text {
+        width: 90px;
+        text: root.label;
+        color: Theme.foreground;
+        vertical-alignment: center;
+    }
+
+    @children
+}
+
+component Note inherits Text {
+    color: Theme.secondary;
+    wrap: word-wrap;
+}
+
+export component SettingsWindow inherits Window {
+    in-out property <Settings> settings;
+    in property <string> version;
+    callback edited();
+    callback dismiss();
+
+    title: @tr("Settings");
+    width: 440px;
+    background: Theme.background;
+    default-font-family: Theme.font;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            Heading { title: @tr("Appearance"); }
+
+            Field {
+                label: @tr("Theme");
+
+                ComboBox {
+                    label: @tr("Theme");
+                    horizontal-stretch: 1;
+                    model: [@tr("Standard theme"), "Nothing Neutro"];
+                    current-index: root.settings.look == Look.nothing-neutro ? 1 : 0;
+                    selected => {
+                        root.settings.look = self.current-index == 1 ? Look.nothing-neutro : Look.standard;
+                        root.edited();
+                    }
+                }
+            }
+
+            Field {
+                label: @tr("Language");
+
+                ComboBox {
+                    label: @tr("Language");
+                    horizontal-stretch: 1;
+                    model: [@tr("Same as the system"), "English", "Português"];
+                    current-index: root.settings.language == LanguageChoice.english ? 1
+                        : root.settings.language == LanguageChoice.portuguese ? 2
+                        : 0;
+                    selected => {
+                        root.settings.language = self.current-index == 1 ? LanguageChoice.english
+                            : self.current-index == 2 ? LanguageChoice.portuguese
+                            : LanguageChoice.system;
+                        root.edited();
+                    }
+                }
+            }
+
+            Rectangle { height: 4px; }
+
+            Heading { title: @tr("About"); }
+
+            Text {
+                text: "StickArk " + root.version;
+                color: Theme.foreground;
+                font-weight: 600;
+            }
+
+            Note { text: @tr("Turns images and GIFs into stickers for WhatsApp. It is not made by WhatsApp."); }
+
+            Note { text: @tr("Models: BEN3 (Prama LLC), BiRefNet (Peng Zheng et al.), ISNet (SkyTNT), SCUNet (Kai Zhang et al.) and Real-ESRGAN (Xintao Wang et al.)."); }
+
+            Text {
+                text: "Built with DINOv3"; // the license asks for these words
+                color: Theme.foreground;
+            }
+
+            AboutSlint { height: 90px; }
+
+            HorizontalLayout {
+                alignment: end;
+
+                Button {
+                    text: @tr("Close");
+                    clicked => { root.dismiss(); }
+                }
+            }
+        }
+    }
+}

@@ -227,14 +227,39 @@ msgstr "Usar este visual em todos"
 msgid "Reset the style"
 msgstr "Voltar ao visual padrão"
 
-msgid "Window"
-msgstr "Janela"
+# The settings
+msgid "Settings…"
+msgstr "Opções do programa…"
+
+msgid "Settings"
+msgstr "Opções do programa"
+
+msgid "Appearance"
+msgstr "Aparência"
 
 msgid "Theme"
 msgstr "Tema"
 
 msgid "Standard theme"
 msgstr "Tema padrão"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Same as the system"
+msgstr "Igual ao do sistema"
+
+msgid "About"
+msgstr "Sobre"
+
+msgid "Turns images and GIFs into stickers for WhatsApp. It is not made by WhatsApp."
+msgstr "Transforma imagens e GIFs em stickers para WhatsApp. Não é feito pelo WhatsApp."
+
+msgid "Models: BEN3 (Prama LLC), BiRefNet (Peng Zheng et al.), ISNet (SkyTNT), SCUNet (Kai Zhang et al.) and Real-ESRGAN (Xintao Wang et al.)."
+msgstr "Modelos: BEN3 (Prama LLC), BiRefNet (Peng Zheng e outros), ISNet (SkyTNT), SCUNet (Kai Zhang e outros) e Real-ESRGAN (Xintao Wang e outros)."
+
+msgid "Close"
+msgstr "Fechar"
 
 # The menu of the text fields
 msgid "Cut"
@@ -249,7 +274,10 @@ msgstr "Colar"
 msgid "Select all"
 msgstr "Selecionar tudo"
 
-# The same menu in the standard theme, which comes from Slint
+# These come from Slint: the same menu in the standard theme, and its version
+msgid "Version {}"
+msgstr "Versão {}"
+
 msgid "Redo"
 msgstr "Refazer"
 
@@ -385,6 +413,9 @@ msgstr "já existe outra janela aberta; esta não será lembrada"
 
 msgid "could not read the last session"
 msgstr "não consegui ler a última sessão"
+
+msgid "could not save the settings"
+msgstr "não consegui salvar as opções"
 
 msgid "could not save the session"
 msgstr "não consegui salvar a sessão"

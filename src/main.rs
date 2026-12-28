@@ -32,6 +32,7 @@ mod rescue;
 mod restore;
 mod separate;
 mod session;
+mod settings;
 mod shadow;
 mod steady;
 mod sticker;

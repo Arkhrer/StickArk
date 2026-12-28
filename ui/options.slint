@@ -1,6 +1,6 @@
 import { ColorField } from "color.slint";
-import { Button, CheckBox, ComboBox, ScrollArea, Slider } from "controls.slint";
-import { Look, Theme } from "theme.slint";
+import { Button, CheckBox, ComboBox, Heading, ScrollArea, Slider } from "controls.slint";
+import { Theme } from "theme.slint";
 
 /// What a person can choose about a sticker.
 export struct Choices {
@@ -17,17 +17,6 @@ export struct Choices {
     outline: float,
     texture: int, // these two are positions in the lists below
     shadow: int,
-}
-
-component Heading inherits Text {
-    in property <string> title;
-
-    text: Theme.neutro ? root.title.to-uppercase() : root.title;
-    color: Theme.neutro ? Theme.secondary : Theme.foreground;
-    font-family: Theme.number-font;
-    font-size: Theme.neutro ? 11px : 1rem;
-    font-weight: Theme.neutro ? 400 : 600;
-    letter-spacing: Theme.neutro ? 1.3px : 0px;
 }
 
 component Pixels inherits VerticalLayout {
@@ -71,7 +60,7 @@ export component OptionsPanel inherits ScrollArea {
     callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
-    callback theme-chosen();
+    callback open-settings();
 
     VerticalLayout {
         padding-right: 14px;
@@ -197,16 +186,9 @@ export component OptionsPanel inherits ScrollArea {
 
         Rectangle { height: 6px; }
 
-        Heading { title: @tr("Window"); }
-
-        ComboBox {
-            label: @tr("Theme");
-            model: [@tr("Standard theme"), "Nothing Neutro"];
-            current-index: Theme.neutro ? 1 : 0;
-            selected => {
-                Theme.use(self.current-index == 1 ? Look.nothing-neutro : Look.standard);
-                root.theme-chosen();
-            }
+        Button {
+            text: @tr("Settings…");
+            clicked => { root.open-settings(); }
         }
     }
 }
