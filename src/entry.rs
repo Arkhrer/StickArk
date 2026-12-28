@@ -70,7 +70,7 @@ impl Sticker {
     }
 
     pub fn apply(&mut self, choices: &Choices) {
-        let options = Options {
+        self.set_options(Options {
             treatment: Treatment {
                 method: if self.has_background && !choices.remove_background {
                     None
@@ -83,7 +83,24 @@ impl Sticker {
             },
             keep_outline: choices.keep_outline,
             ..self.recipe.options.clone()
-        };
+        });
+        self.set_style(Style {
+            line: choices.line as u32,
+            outline: choices.outline as u32,
+            shadow: choices.shadow,
+        });
+    }
+
+    /// Takes the options of another sticker, except for the part of the
+    /// animation, which only makes sense there.
+    pub fn copy_options(&mut self, other: &Options) {
+        self.set_options(Options {
+            timing: self.recipe.options.timing.clone(),
+            ..other.clone()
+        });
+    }
+
+    fn set_options(&mut self, options: Options) {
         if options != self.recipe.options {
             self.recipe.options = options;
             self.searched = false;
@@ -91,11 +108,6 @@ impl Sticker {
             self.finished = None;
             self.problem = None;
         }
-        self.set_style(Style {
-            line: choices.line as u32,
-            outline: choices.outline as u32,
-            shadow: choices.shadow,
-        });
     }
 
     pub fn set_style(&mut self, style: Style) {
@@ -237,5 +249,23 @@ mod tests {
             to_choices(&sticker.recipe.options, &sticker.recipe.style, true),
             choices
         );
+    }
+
+    #[test]
+    fn copied_options_leave_the_timing_alone() {
+        let opened = Opened {
+            image: "abc".to_string(),
+            preview: RgbaImage::new(10, 10),
+            file: "cat.gif".into(),
+            length: 5000,
+            has_background: true,
+        };
+        let mut sticker = Sticker::new(1, "cat".to_string(), opened);
+        let mut other = Options::default();
+        other.treatment.reduce_noise = true;
+        sticker.copy_options(&other);
+
+        assert!(sticker.recipe.options.treatment.reduce_noise);
+        assert!(sticker.recipe.options.timing.find_loop);
     }
 }

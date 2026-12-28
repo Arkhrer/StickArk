@@ -26,6 +26,7 @@ export component MainWindow inherits Window {
     callback select(int);
     callback show-tab(bool);
     callback edited();
+    callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
     callback pack-edited();
@@ -86,6 +87,7 @@ export component MainWindow inherits Window {
                     has-background: root.has-background;
                     choices <=> root.choices;
                     edited => { root.edited(); }
+                    use-options-on-all => { root.use-options-on-all(); }
                     use-style-on-all => { root.use-style-on-all(); }
                     reset-style => { root.reset-style(); }
                 }

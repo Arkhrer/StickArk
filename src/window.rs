@@ -42,6 +42,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     };
     window.on_remove(action(App::remove));
     window.on_edited(action(App::apply_choices));
+    window.on_use_options_on_all(action(App::use_options_on_all));
     window.on_use_style_on_all(action(App::use_style_on_all));
     window.on_reset_style(action(App::reset_style));
     window.on_pack_edited(action(App::read_pack_names));
@@ -343,6 +344,29 @@ impl App {
         sticker.apply(&choices);
         if sticker.recipe.options != before && self.cutting == self.selected {
             self.workers.cancel();
+        }
+        self.give_work();
+        self.show_all();
+    }
+
+    /// Copies how the selected image is treated to the others of the same tab.
+    fn use_options_on_all(&mut self) {
+        let Some(options) = self
+            .selected
+            .and_then(|id| self.find(id))
+            .map(|sticker| sticker.recipe.options.clone())
+        else {
+            return;
+        };
+        for sticker in &mut self.stickers {
+            if sticker.animated != self.animated_tab {
+                continue;
+            }
+            let before = sticker.recipe.options.clone();
+            sticker.copy_options(&options);
+            if sticker.recipe.options != before && self.cutting == Some(sticker.id) {
+                self.workers.cancel();
+            }
         }
         self.give_work();
         self.show_all();

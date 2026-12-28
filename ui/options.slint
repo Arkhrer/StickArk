@@ -56,6 +56,7 @@ export component OptionsPanel inherits ScrollView {
     in property <bool> has-background; // or the image came without one
     in-out property <Choices> choices;
     callback edited();
+    callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
 
@@ -112,6 +113,12 @@ export component OptionsPanel inherits ScrollView {
             enabled: root.enabled;
             checked <=> root.choices.enlarge;
             toggled => { root.edited(); }
+        }
+
+        Button {
+            text: @tr("Use these options on all");
+            enabled: root.enabled;
+            clicked => { root.use-options-on-all(); }
         }
 
         Rectangle { height: 6px; }
