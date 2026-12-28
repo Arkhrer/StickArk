@@ -66,6 +66,77 @@ fn frame_at(shots: &[Shot], moment: f64) -> Option<usize> {
         .map(|shot| shot.frame)
 }
 
+/// WhatsApp refuses animations longer than this.
+pub const LONGEST_PART: u32 = 10_000;
+
+/// Which end of a part the person is moving.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Start,
+    End,
+}
+
+/// A sticker must have at least two frames and this time.
+const SHORTEST_PART: u32 = 100;
+
+/// Moves a part to the nearest moments where the frame changes, within what
+/// WhatsApp accepts. When it cannot be so, the side that is not being moved gives
+/// way.
+pub fn snap(durations: &[u32], part: (u32, u32), moving: Side, longest: u32) -> (u32, u32) {
+    let marks = marks(durations);
+    let last = marks.len() - 1;
+    if last < 2 {
+        return (0, marks[last]);
+    }
+    let nearest = |time: u32| {
+        let distance = |&mark: &usize| marks[mark].abs_diff(time);
+        (0..=last).min_by_key(distance).unwrap_or(0)
+    };
+    let (mut start, mut end) = (nearest(part.0), nearest(part.1));
+    match moving {
+        Side::Start => {
+            start = start.min(last - 2);
+            end = end.max(start + 2);
+        }
+        Side::End => {
+            end = end.max(2);
+            start = start.min(end - 2);
+        }
+    }
+    while marks[end] - marks[start] < SHORTEST_PART && (start > 0 || end < last) {
+        if end < last && (moving == Side::Start || start == 0) {
+            end += 1;
+        } else {
+            start -= 1;
+        }
+    }
+    while marks[end] - marks[start] > longest && end - start > 2 {
+        match moving {
+            Side::Start => end -= 1,
+            Side::End => start += 1,
+        }
+    }
+    (marks[start], marks[end])
+}
+
+/// The moment when each frame starts, and the end of the last one.
+pub fn marks(durations: &[u32]) -> Vec<u32> {
+    let mut time = 0;
+    let ends = durations.iter().map(|duration| {
+        time += duration;
+        time
+    });
+    std::iter::once(0).chain(ends).collect()
+}
+
+/// The frame on the screen at a given moment.
+pub fn frame_index(durations: &[u32], moment: u32) -> usize {
+    let started = marks(durations).partition_point(|&mark| mark <= moment);
+    started
+        .saturating_sub(1)
+        .min(durations.len().saturating_sub(1))
+}
+
 /// A shorter loop looks like a glitch.
 const SHORTEST_LOOP: u32 = 1000;
 
@@ -197,5 +268,25 @@ mod tests {
         let samples = grays([0, 100].into_iter());
         let samples: Vec<&RgbImage> = samples.iter().collect();
         assert_eq!(find_loop(&samples, &[300, 300], 10_000), (0, 600));
+    }
+
+    #[test]
+    fn snap_goes_to_the_changes_of_frame() {
+        let film = [100; 10];
+        assert_eq!(snap(&film, (140, 460), Side::End, 10_000), (100, 500));
+        // the side being moved pushes the other
+        assert_eq!(snap(&film, (800, 500), Side::Start, 10_000), (800, 1000));
+        assert_eq!(snap(&film, (500, 100), Side::End, 10_000), (0, 200));
+        assert_eq!(snap(&film, (0, 900), Side::End, 400), (500, 900));
+        assert_eq!(snap(&film, (100, 1000), Side::Start, 400), (100, 500));
+        // very fast frames need more than two
+        assert_eq!(snap(&[20; 50], (0, 40), Side::End, 10_000), (0, 100));
+    }
+
+    #[test]
+    fn finds_the_frame_of_each_moment() {
+        let film = [100, 50, 200];
+        let frames = [0, 99, 100, 149, 150, 349, 350, 9999].map(|t| frame_index(&film, t));
+        assert_eq!(frames, [0, 0, 1, 1, 2, 2, 2, 2]);
     }
 }

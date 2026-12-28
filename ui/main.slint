@@ -3,6 +3,7 @@ import { Item, Status, StickerList } from "list.slint";
 import { Choices, OptionsPanel } from "options.slint";
 import { Preview } from "preview.slint";
 import { SavingBar } from "saving.slint";
+import { Timeline } from "timeline.slint";
 
 export component MainWindow inherits Window {
     in property <[Item]> items;
@@ -15,6 +16,13 @@ export component MainWindow inherits Window {
     in property <string> details;
     in property <bool> has-background;
     in-out property <Choices> choices;
+    // times are in milliseconds
+    in property <[image]> film-thumbnails;
+    in property <float> film-length; // 0 while it is being opened
+    in property <float> part-start;
+    in property <float> part-end;
+    in property <float> position: -1;
+    in property <bool> paused;
     in-out property <string> pack-title;
     in-out property <string> author;
     in property <string> notice; // about the whole pack
@@ -29,6 +37,16 @@ export component MainWindow inherits Window {
     callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
+    callback part-grabbed();
+    callback part-start-moved(float);
+    callback part-end-moved(float);
+    callback part-moved(float);
+    callback part-released();
+    callback step-part-start(int);
+    callback step-part-end(int);
+    callback use-loop();
+    callback use-whole-film();
+    callback pause(bool);
     callback pack-edited();
     callback save-sticker();
     callback save-pack();
@@ -72,13 +90,37 @@ export component MainWindow inherits Window {
                     remove => { root.remove(); }
                 }
 
-                Preview {
+                VerticalLayout {
                     horizontal-stretch: 1;
-                    picture: root.picture;
-                    details: root.details;
-                    message: root.message != "" ? root.message
-                        : root.selected < 0 ? @tr("Use “Add images” to start")
-                        : "";
+                    spacing: 8px;
+
+                    Preview {
+                        vertical-stretch: 1;
+                        picture: root.picture;
+                        details: root.details;
+                        message: root.message != "" ? root.message
+                            : root.selected < 0 ? @tr("Use “Add images” to start")
+                            : "";
+                    }
+
+                    if root.animated-tab && root.selected >= 0: Timeline {
+                        thumbnails: root.film-thumbnails;
+                        total: root.film-length;
+                        start: root.part-start;
+                        end: root.part-end;
+                        position: root.position;
+                        paused: root.paused;
+                        grabbed => { root.part-grabbed(); }
+                        start-moved(time) => { root.part-start-moved(time); }
+                        end-moved(time) => { root.part-end-moved(time); }
+                        part-moved(distance) => { root.part-moved(distance); }
+                        released => { root.part-released(); }
+                        step-start(frames) => { root.step-part-start(frames); }
+                        step-end(frames) => { root.step-part-end(frames); }
+                        use-loop => { root.use-loop(); }
+                        use-all => { root.use-whole-film(); }
+                        pause(paused) => { root.pause(paused); }
+                    }
                 }
 
                 OptionsPanel {

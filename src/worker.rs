@@ -21,6 +21,7 @@ use crate::engine::{Processor, Report};
 use crate::maker::{Cutout, Maker, Recipe, Source};
 use crate::pack::FinishedSticker;
 use crate::session::keep_image;
+use crate::strip::Strip;
 
 struct CutTask {
     id: i32,
@@ -38,6 +39,10 @@ enum QuickTask {
         id: i32,
         recipe: Recipe,
     },
+    Unroll {
+        id: i32,
+        file: PathBuf,
+    },
     Dress {
         id: i32,
         cutout: Arc<Cutout>,
@@ -49,6 +54,7 @@ enum QuickTask {
 pub enum News {
     Opened(Result<Opened>),
     Recalled(i32, Recipe, Memory),
+    Unrolled(i32, Result<Strip>),
     Progress(String),
     CutOut(i32, Result<Arc<Cutout>>),
     Dressed {
@@ -126,6 +132,11 @@ impl Workers {
         let _ = self.quick.send(QuickTask::Recall { id, recipe });
     }
 
+    /// Reads the frames of an animation, to show them in the timeline.
+    pub fn unroll(&self, id: i32, file: PathBuf) {
+        let _ = self.quick.send(QuickTask::Unroll { id, file });
+    }
+
     pub fn dress(&self, id: i32, cutout: Arc<Cutout>, recipe: Recipe) {
         let _ = self.quick.send(QuickTask::Dress { id, cutout, recipe });
     }
@@ -172,6 +183,7 @@ fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
                 let memory = cache.as_ref().map(|cache| recall(cache, &recipe));
                 News::Recalled(id, recipe, memory.unwrap_or(Memory::Nothing))
             }
+            QuickTask::Unroll { id, file } => News::Unrolled(id, attempt(|| Strip::open(&file))),
             QuickTask::Dress { id, cutout, recipe } => {
                 let sticker = attempt(|| cutout.dress(&recipe.style));
                 if let (Some(cache), Ok(sticker)) = (&cache, &sticker) {

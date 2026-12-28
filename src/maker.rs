@@ -23,12 +23,10 @@ use crate::picture::{
 use crate::prepare::{STICKER_SIZE, content_bounds, join_bounds};
 use crate::steady::steady;
 use crate::sticker::{Style, draw};
-use crate::timing::{Shot, cut, find_loop, resample};
+use crate::timing::{LONGEST_PART, Shot, cut, find_loop, resample};
 use crate::webp;
 
-/// WhatsApp refuses animations longer than this, in milliseconds,
-const MAX_LENGTH: u32 = 10_000;
-/// and larger than this, in bytes.
+/// WhatsApp refuses animations larger than this, in bytes.
 const MAX_ANIMATION_BYTES: usize = 500_000;
 
 /// Everything that changes the cutout. A new choice here means doing the slow
@@ -567,7 +565,7 @@ fn most_have_outline(frames: &[RgbaImage]) -> bool {
 fn choose_part(film: &Film, timing: &Timing) -> (u32, u32) {
     let end = timing.end.unwrap_or(u32::MAX).min(film.length());
     let start = timing.start.min(end);
-    if !timing.find_loop && end - start <= MAX_LENGTH {
+    if !timing.find_loop && end - start <= LONGEST_PART {
         return (start, end);
     }
     let shots = cut(&film.durations(), start, end);
@@ -576,7 +574,7 @@ fn choose_part(film: &Film, timing: &Timing) -> (u32, u32) {
         .map(|shot| &film.frames[shot.frame].sample)
         .collect();
     let durations: Vec<u32> = shots.iter().map(|shot| shot.duration).collect();
-    let (loop_start, loop_end) = find_loop(&samples, &durations, MAX_LENGTH);
+    let (loop_start, loop_end) = find_loop(&samples, &durations, LONGEST_PART);
     (start + loop_start, start + loop_end)
 }
 

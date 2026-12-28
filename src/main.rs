@@ -24,6 +24,7 @@ mod session;
 mod shadow;
 mod steady;
 mod sticker;
+mod strip;
 mod timing;
 mod webp;
 mod white_outline;

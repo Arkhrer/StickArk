@@ -1,0 +1,242 @@
+import { Button, Palette } from "std-widgets.slint";
+
+enum Grip { none, start, end, middle }
+
+component Handle inherits Rectangle {
+    in property <bool> active;
+
+    width: 8px;
+    border-radius: 3px;
+    background: root.active ? Palette.accent-background : Palette.foreground;
+}
+
+/// The frames of the animation, with a handle at each end of the chosen part.
+component Film inherits Rectangle {
+    in property <[image]> thumbnails;
+    in property <float> total; // all times are in milliseconds
+    in property <float> start;
+    in property <float> end;
+    in property <float> position; // negative when there is nothing playing
+    callback grabbed();
+    callback start-moved(float);
+    callback end-moved(float);
+    callback part-moved(float); // by how much
+    callback released();
+
+    property <length> edge: 8px;
+    property <length> track: max(1px, root.width - 2 * root.edge);
+    property <Grip> grip: area.pressed ? area.held : area.has-hover ? area.under(area.mouse-x) : Grip.none;
+
+    pure function place(time: float) -> length {
+        return root.edge + (root.total > 0 ? time / root.total : 0) * root.track;
+    }
+
+    height: 56px;
+
+    Rectangle {
+        x: root.edge;
+        y: 4px;
+        width: root.track;
+        height: parent.height - 8px;
+        border-radius: 6px;
+        clip: true;
+        background: Palette.control-background;
+
+        HorizontalLayout {
+            for picture in root.thumbnails: Image {
+                horizontal-stretch: 1;
+                min-width: 0;
+                source: picture;
+                image-fit: cover;
+            }
+        }
+
+        // what stays out of the sticker
+        Rectangle {
+            x: 0;
+            width: root.place(root.start) - root.edge;
+            background: Palette.background.transparentize(0.25);
+        }
+
+        Rectangle {
+            x: root.place(root.end) - root.edge;
+            width: parent.width - self.x;
+            background: Palette.background.transparentize(0.25);
+        }
+    }
+
+    Rectangle {
+        x: root.place(root.start);
+        y: 4px;
+        width: root.place(root.end) - self.x;
+        height: parent.height - 8px;
+        border-width: 2px;
+        border-color: Palette.accent-background;
+    }
+
+    if root.position >= 0: Rectangle {
+        x: root.place(root.position) - 1px;
+        y: 4px;
+        width: 2px;
+        height: parent.height - 8px;
+        background: Palette.foreground;
+    }
+
+    Handle {
+        x: root.place(root.start) - self.width / 2;
+        y: 10px;
+        height: parent.height - 20px;
+        active: root.grip == Grip.start;
+    }
+
+    Handle {
+        x: root.place(root.end) - self.width / 2;
+        y: 10px;
+        height: parent.height - 20px;
+        active: root.grip == Grip.end;
+    }
+
+    area := TouchArea {
+        property <Grip> held;
+        property <float> from;
+
+        pure function time(x: length) -> float {
+            return clamp((x - root.edge) / root.track * root.total, 0, root.total);
+        }
+
+        // the nearest handle, unless the click is well inside the part
+        pure function under(x: length) -> Grip {
+            return abs(x - root.place(root.start)) > 14px && abs(x - root.place(root.end)) > 14px
+                && x > root.place(root.start) && x < root.place(root.end) ? Grip.middle
+                : abs(x - root.place(root.start)) < abs(x - root.place(root.end)) ? Grip.start
+                : Grip.end;
+        }
+
+        function move() {
+            if (self.held == Grip.start) {
+                root.start-moved(self.time(self.mouse-x));
+            } else if (self.held == Grip.end) {
+                root.end-moved(self.time(self.mouse-x));
+            } else {
+                root.part-moved(self.time(self.mouse-x) - self.from);
+            }
+        }
+
+        mouse-cursor: root.grip == Grip.middle ? MouseCursor.grab : MouseCursor.ew-resize;
+        enabled: root.total > 0;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                self.held = self.under(self.mouse-x);
+                self.from = self.time(self.mouse-x);
+                root.grabbed();
+                self.move();
+            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                root.released();
+            }
+        }
+        moved => { self.move(); }
+    }
+}
+
+/// One end of the part, with buttons to move it by a single frame.
+component Moment inherits HorizontalLayout {
+    in property <string> label;
+    in property <float> time;
+    in property <bool> enabled;
+    callback step(int);
+
+    spacing: 4px;
+
+    Text {
+        text: @tr("{} {} s", root.label, round(root.time / 10) / 100);
+        color: Palette.foreground;
+        vertical-alignment: center;
+        min-width: 76px;
+    }
+
+    Button {
+        text: "‹";
+        accessible-label: @tr("{}: one frame back", root.label);
+        enabled: root.enabled;
+        clicked => { root.step(-1); }
+    }
+
+    Button {
+        text: "›";
+        accessible-label: @tr("{}: one frame forward", root.label);
+        enabled: root.enabled;
+        clicked => { root.step(1); }
+    }
+}
+
+export component Timeline inherits VerticalLayout {
+    in property <[image]> thumbnails;
+    in property <float> total; // 0 while the animation is being opened
+    in property <float> start;
+    in property <float> end;
+    in property <float> position;
+    in property <bool> paused;
+    callback grabbed();
+    callback start-moved(float);
+    callback end-moved(float);
+    callback part-moved(float);
+    callback released();
+    callback step-start(int);
+    callback step-end(int);
+    callback use-loop();
+    callback use-all();
+    callback pause(bool);
+
+    spacing: 8px;
+
+    Film {
+        thumbnails: root.thumbnails;
+        total: root.total;
+        start: root.start;
+        end: root.end;
+        position: root.position;
+        grabbed => { root.grabbed(); }
+        start-moved(time) => { root.start-moved(time); }
+        end-moved(time) => { root.end-moved(time); }
+        part-moved(distance) => { root.part-moved(distance); }
+        released => { root.released(); }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Button {
+            text: root.paused ? @tr("Play") : @tr("Pause");
+            enabled: root.total > 0;
+            clicked => { root.pause(!root.paused); }
+        }
+
+        Moment {
+            label: @tr("Start");
+            time: root.start;
+            enabled: root.total > 0;
+            step(frames) => { root.step-start(frames); }
+        }
+
+        Moment {
+            label: @tr("End");
+            time: root.end;
+            enabled: root.total > 0;
+            step(frames) => { root.step-end(frames); }
+        }
+
+        Rectangle { }
+
+        Button {
+            text: @tr("Best loop");
+            enabled: root.total > 0;
+            clicked => { root.use-loop(); }
+        }
+
+        Button {
+            text: @tr("Everything");
+            enabled: root.total > 0;
+            clicked => { root.use-all(); }
+        }
+    }
+}

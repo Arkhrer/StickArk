@@ -16,16 +16,19 @@ use rfd::AsyncFileDialog;
 use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 
 use crate::entry::{Sticker, name_of, to_choices, to_slint};
-use crate::maker::Options;
+use crate::maker::{Options, Timing};
 use crate::pack::{FinishedSticker, PackInfo, write_pack};
 use crate::player::Player;
 use crate::session::{SavedSticker, Session, Storage};
 use crate::sticker::Style;
+use crate::strip::Strip;
+use crate::timing::Side;
 use crate::worker::{News, Opened, Workers};
 
 slint::include_modules!(); // the code generated from ui/main.slint
 
 const EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+const FILM_THUMBNAILS: u32 = 12;
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// Opens the window with some images and waits until it is closed.
@@ -60,18 +63,31 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
         let app = app.clone();
         move || choose_images(app.clone())
     });
-    window.on_select({
-        let app = app.clone();
-        move |id| app.borrow_mut().select(id)
-    });
-    window.on_show_tab({
-        let app = app.clone();
-        move |animated| app.borrow_mut().show_tab(animated)
-    });
+    window.on_part_grabbed(action(App::grab_part));
+    window.on_part_released(action(App::release_part));
+    window.on_use_loop(action(App::use_loop));
+    window.on_use_whole_film(action(App::use_whole_film));
+
+    window.on_select(with(&app, App::select));
+    window.on_part_start_moved(with(&app, |app, time| app.move_side(Side::Start, time)));
+    window.on_part_end_moved(with(&app, |app, time| app.move_side(Side::End, time)));
+    window.on_part_moved(with(&app, App::move_part));
+    window.on_step_part_start(with(&app, |app, frames| app.step_side(Side::Start, frames)));
+    window.on_step_part_end(with(&app, |app, frames| app.step_side(Side::End, frames)));
+    window.on_pause(with(&app, App::pause));
+    window.on_show_tab(with(&app, App::show_tab));
     window.on_save_session(action(App::save_session));
     window.run()?;
     app.borrow_mut().save_session();
     Ok(())
+}
+
+/// An action that takes a value from the window.
+///
+/// `use<T, F>` promises that the result does not keep the borrow of `app`.
+fn with<T, F: Fn(&mut App, T)>(app: &Rc<RefCell<App>>, change: F) -> impl Fn(T) + use<T, F> {
+    let app = app.clone();
+    move |value| change(&mut app.borrow_mut(), value)
 }
 
 /// Shows the file dialog of the system, without freezing the window.
@@ -139,6 +155,21 @@ struct Playing {
     id: i32,
     version: u32,
     player: Player,
+    /// Where the sticker starts in the original animation.
+    start: u32,
+}
+
+/// The animation in the timeline.
+struct Unrolled {
+    id: i32,
+    /// `None` if it could not be read.
+    strip: Option<Strip>,
+}
+
+/// A change in the part that is still under the mouse.
+struct Drag {
+    before: (u32, u32),
+    now: (u32, u32),
 }
 
 /// Everything the window knows.
@@ -154,7 +185,10 @@ struct App {
     author: String,
     notice: String,
     playing: Option<Playing>,
+    paused: bool,
     timer: Timer,
+    unrolled: Option<Unrolled>,
+    drag: Option<Drag>,
 
     workers: Workers,
     news: Receiver<News>,
@@ -201,6 +235,9 @@ impl App {
             author: String::new(),
             notice: String::new(),
             playing: None,
+            paused: false,
+            unrolled: None,
+            drag: None,
             timer: Timer::default(),
             workers,
             news,
@@ -320,6 +357,7 @@ impl App {
         self.selected = Some(id);
         self.notice.clear();
         self.save_memory();
+        self.give_work();
         self.show_all();
     }
 
@@ -328,6 +366,7 @@ impl App {
         let first = self.in_tab().next().map(|sticker| sticker.id);
         self.selected = first;
         self.notice.clear();
+        self.give_work();
         self.show_all();
     }
 
@@ -456,6 +495,139 @@ impl App {
         })
     }
 
+    /// The selected sticker and its frames, if they were already read.
+    fn selected_strip(&self) -> Option<(&Sticker, &Strip)> {
+        let sticker = self.selected_sticker()?;
+        let unrolled = self.unrolled.as_ref()?;
+        let strip = unrolled.strip.as_ref()?;
+        (unrolled.id == sticker.id).then_some((sticker, strip))
+    }
+
+    fn selected_sticker(&self) -> Option<&Sticker> {
+        self.in_tab()
+            .find(|sticker| Some(sticker.id) == self.selected)
+    }
+
+    fn grab_part(&mut self) {
+        let part = self
+            .selected_strip()
+            .map(|(sticker, strip)| strip.part(&sticker.recipe.options.timing));
+        self.drag = part.map(|part| Drag {
+            before: part,
+            now: part,
+        });
+        self.stop_playing();
+    }
+
+    fn move_side(&mut self, side: Side, time: f32) {
+        self.drag_part(|strip, drag| {
+            let time = time as u32;
+            let part = match side {
+                Side::Start => (time, drag.before.1),
+                Side::End => (drag.before.0, time),
+            };
+            let part = strip.snap(part, side);
+            // the first frame of the part, or the last
+            let moment = if side == Side::Start {
+                part.0
+            } else {
+                part.1 - 1
+            };
+            (part, moment)
+        });
+    }
+
+    fn move_part(&mut self, distance: f32) {
+        self.drag_part(|strip, drag| {
+            let part = strip.slide(drag.before, distance as i32);
+            (part, part.0)
+        });
+    }
+
+    /// `change` returns the new part and the moment to show.
+    fn drag_part(&mut self, change: impl FnOnce(&Strip, &Drag) -> ((u32, u32), u32)) {
+        let Some(drag) = &self.drag else {
+            return;
+        };
+        let Some((_, strip)) = self.selected_strip() else {
+            return;
+        };
+        let (part, moment) = change(strip, drag);
+        if let Some(window) = self.window.upgrade() {
+            window.set_picture(to_slint(&strip.frames[strip.frame_at(moment)]));
+            window.set_message("".into());
+            window.set_part_start(part.0 as f32);
+            window.set_part_end(part.1 as f32);
+        }
+        if let Some(drag) = &mut self.drag {
+            drag.now = part;
+        }
+    }
+
+    fn release_part(&mut self) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if drag.now == drag.before {
+            self.show_all();
+        } else {
+            self.choose_part(drag.now);
+        }
+    }
+
+    fn step_side(&mut self, side: Side, frames: i32) {
+        if let Some((sticker, strip)) = self.selected_strip() {
+            let part = strip.part(&sticker.recipe.options.timing);
+            self.choose_part(strip.step(part, side, frames));
+        }
+    }
+
+    fn choose_part(&mut self, (start, end): (u32, u32)) {
+        self.set_timing(start, Some(end), false);
+    }
+
+    fn use_loop(&mut self) {
+        self.set_timing(0, None, true);
+    }
+
+    /// Or as much as WhatsApp accepts.
+    fn use_whole_film(&mut self) {
+        if let Some((_, strip)) = self.selected_strip() {
+            self.choose_part(strip.snap((0, strip.length()), Side::Start));
+        }
+    }
+
+    fn set_timing(&mut self, start: u32, end: Option<u32>, find_loop: bool) {
+        let Some(sticker) = self.selected.and_then(|id| self.find(id)) else {
+            return;
+        };
+        let before = sticker.recipe.options.timing.clone();
+        let timing = Timing {
+            start,
+            end,
+            find_loop,
+            ..before.clone()
+        };
+        if timing != before {
+            sticker.set_timing(timing);
+            if self.cutting == self.selected {
+                self.workers.cancel();
+            }
+        }
+        self.give_work();
+        self.show_all();
+    }
+
+    fn pause(&mut self, paused: bool) {
+        self.paused = paused;
+        if paused {
+            self.timer.stop();
+        } else if self.playing.is_some() {
+            self.play_next_frame();
+        }
+        self.show_all();
+    }
+
     fn is_playing(&self, sticker: &Sticker) -> bool {
         self.playing
             .as_ref()
@@ -464,6 +636,9 @@ impl App {
 
     /// Plays the selected sticker, if it is animated and not playing already.
     fn update_player(&mut self) {
+        if self.drag.is_some() {
+            return; // the preview is showing the frame under the mouse
+        }
         let selected = self
             .in_tab()
             .find(|sticker| Some(sticker.id) == self.selected);
@@ -473,14 +648,15 @@ impl App {
         let Some((_, finished)) = &sticker.finished else {
             return self.stop_playing();
         };
-        if finished.animation.is_none() {
+        let Some(animation) = &finished.animation else {
             return self.stop_playing();
-        }
+        };
         if !self.is_playing(sticker) {
             let playing = Player::new(finished.file.clone()).map(|player| Playing {
                 id: sticker.id,
                 version: sticker.version,
                 player,
+                start: animation.start,
             });
             self.playing = playing;
             self.play_next_frame();
@@ -490,19 +666,29 @@ impl App {
     fn stop_playing(&mut self) {
         self.playing = None;
         self.timer.stop();
+        if let Some(window) = self.window.upgrade() {
+            window.set_position(-1.0);
+        }
     }
 
     fn play_next_frame(&mut self) {
         let start = Instant::now();
-        let Some((image, duration)) = self.playing.as_mut().and_then(|p| p.player.next_frame())
-        else {
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        let Some(showing) = playing.player.next_frame() else {
             return self.stop_playing();
         };
+        let position = playing.start + showing.start.as_millis() as u32;
         if let Some(window) = self.window.upgrade() {
-            window.set_picture(to_slint(&image));
+            window.set_picture(to_slint(&showing.image));
+            window.set_position(position as f32);
+        }
+        if self.paused {
+            return;
         }
         // decoding also takes time, and it cannot make the animation slower
-        let wait = duration.saturating_sub(start.elapsed());
+        let wait = showing.duration.saturating_sub(start.elapsed());
         let weak = self.window.clone();
         self.timer.start(TimerMode::SingleShot, wait, move || {
             if let Some(window) = weak.upgrade() {
@@ -528,6 +714,17 @@ impl App {
                     {
                         sticker.receive_memory(memory);
                     }
+                }
+                News::Unrolled(id, strip) => {
+                    self.quick_busy = false;
+                    if let Err(error) = &strip {
+                        self.notice = format!("{error:#}");
+                    }
+                    self.show_film(strip.as_ref().ok());
+                    self.unrolled = Some(Unrolled {
+                        id,
+                        strip: strip.ok(),
+                    });
                 }
                 News::CutOut(id, cutout) => {
                     let cancelled = self.workers.is_cancelled();
@@ -620,6 +817,9 @@ impl App {
             }
             self.opening = Some(pending);
             self.quick_busy = true;
+        } else if let Some(sticker) = self.to_unroll() {
+            self.workers.unroll(sticker.id, sticker.file.clone());
+            self.quick_busy = true;
         } else if let Some(sticker) = self.first_that(Sticker::needs_quick_task) {
             let recipe = sticker.recipe.clone();
             match &sticker.cutout {
@@ -628,6 +828,14 @@ impl App {
             }
             self.quick_busy = true;
         }
+    }
+
+    /// The selected animation, if its frames are still to be read and there is
+    /// nothing more urgent to do with it.
+    fn to_unroll(&self) -> Option<&Sticker> {
+        let sticker = self.selected_sticker()?;
+        let done = self.unrolled.as_ref().map(|unrolled| unrolled.id) == Some(sticker.id);
+        (sticker.animated && !done && !sticker.needs_quick_task()).then_some(sticker)
     }
 
     /// The first sticker that meets a condition, or the selected one if it does
@@ -673,6 +881,36 @@ impl App {
         };
         window.set_notice(capitalize(&notice).into());
         self.save_session_soon(); // everything that changes something ends here
+    }
+
+    /// Puts the frames of an animation in the timeline.
+    fn show_film(&self, strip: Option<&Strip>) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let thumbnails: Vec<Image> = strip.map_or_else(Vec::new, |strip| {
+            let frames = strip.spread(FILM_THUMBNAILS);
+            let image = |frame: usize| to_slint(&strip.frames[frame]);
+            frames.into_iter().map(image).collect()
+        });
+        window.set_film_thumbnails(Rc::new(VecModel::from(thumbnails)).into());
+    }
+
+    /// The handles of the timeline.
+    fn show_part(&self, window: &MainWindow) {
+        window.set_paused(self.paused);
+        match self.selected_strip() {
+            Some((sticker, strip)) => {
+                let (start, end) = strip.part(&sticker.recipe.options.timing);
+                window.set_film_length(strip.length() as f32);
+                window.set_part_start(start as f32);
+                window.set_part_end(end as f32);
+            }
+            None => {
+                window.set_film_length(0.0);
+                self.show_film(None);
+            }
+        }
     }
 
     fn show_list(&self) {
@@ -722,6 +960,10 @@ impl App {
         let Some(window) = self.window.upgrade() else {
             return;
         };
+        if self.drag.is_some() {
+            return; // the preview is showing the frame under the mouse
+        }
+        self.show_part(&window);
         let selected = self
             .in_tab()
             .find(|sticker| Some(sticker.id) == self.selected);

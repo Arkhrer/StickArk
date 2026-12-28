@@ -8,7 +8,7 @@ use image::{ImageFormat, RgbaImage, imageops};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::background::Method;
-use crate::maker::{Cutout, Options, Recipe};
+use crate::maker::{Cutout, Options, Recipe, Timing};
 use crate::pack::FinishedSticker;
 use crate::picture::Treatment;
 use crate::sticker::Style;
@@ -97,6 +97,13 @@ impl Sticker {
         self.set_options(Options {
             timing: self.recipe.options.timing.clone(),
             ..other.clone()
+        });
+    }
+
+    pub fn set_timing(&mut self, timing: Timing) {
+        self.set_options(Options {
+            timing,
+            ..self.recipe.options.clone()
         });
     }
 
