@@ -8,6 +8,7 @@
 use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
 
+use crate::gaps::{flat_background, is_same};
 use crate::grid::Grid;
 
 const REACH: usize = 2; // frames on each side
@@ -27,10 +28,23 @@ pub fn steady(frames: &[RgbaImage], alpha_moves: bool) -> Vec<RgbaImage> {
         .par_iter()
         .map(|frame| blur(frame, alpha_moves))
         .collect();
+    // when the background is of one color, that color does not tell whether a
+    // place still belongs to the character
+    let background = if alpha_moves {
+        None
+    } else {
+        flat_background(frames)
+    };
     let weights = weights();
     (0..frames.len())
         .into_par_iter()
-        .map(|index| average(frames, &blurred, &weights, index))
+        .map(|index| {
+            let mut result = average(frames, &blurred, &weights, index);
+            if let Some(background) = background {
+                keep_alpha_where(&mut result, &frames[index], background);
+            }
+            result
+        })
         .collect()
 }
 
@@ -85,6 +99,16 @@ fn average(
     result
 }
 
+/// Takes the transparency back from `original` where it has the given color.
+fn keep_alpha_where(result: &mut RgbaImage, original: &RgbaImage, color: [u8; 3]) {
+    for (pixel, before) in result.pixels_mut().zip(original.pixels()) {
+        let [r, g, b, alpha] = before.0;
+        if is_same([r, g, b], color) {
+            pixel[3] = alpha;
+        }
+    }
+}
+
 /// How much changed at each pixel, or close to it.
 fn movement_between(here: &RgbaImage, there: &RgbaImage) -> Grid<f32> {
     Grid::from_fn(here.width(), here.height(), |x, y| {
@@ -120,6 +144,19 @@ mod tests {
 
         let frames = [0, 255].map(|alpha| plain([80, 80, 80, alpha]));
         assert_eq!(steady(&frames, true), frames);
+    }
+
+    #[test]
+    fn white_that_left_does_not_stay_over_white() {
+        // a white ribbon in two frames, and only the background in the third
+        let frame = |ribbon: bool| {
+            RgbaImage::from_fn(60, 60, |x, y| {
+                let inside = ribbon && (20..40).contains(&x) && (20..40).contains(&y);
+                Rgba([255, 255, 255, if inside { 255 } else { 0 }])
+            })
+        };
+        let frames = [frame(true), frame(true), frame(false)];
+        assert_eq!(steady(&frames, false), frames);
     }
 
     #[test]
