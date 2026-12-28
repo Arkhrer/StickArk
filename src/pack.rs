@@ -14,6 +14,7 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use crate::cache::{Cached, Parts};
+use crate::language::{tr, tr_with};
 use crate::webp::encode_within;
 
 /// WhatsApp only accepts packs with this many stickers.
@@ -33,13 +34,14 @@ impl PackInfo {
     /// Checks everything that can go wrong before any slow work starts.
     pub fn new(title: &str, author: &str, stickers: usize) -> Result<Self> {
         let (title, author) = (title.trim(), author.trim());
-        ensure!(!title.is_empty(), "the pack needs a title");
-        ensure!(!author.is_empty(), "the pack needs an author");
+        ensure!(!title.is_empty(), tr("the pack needs a title"));
+        ensure!(!author.is_empty(), tr("the pack needs an author"));
         ensure!(
             PACK_SIZE.contains(&stickers),
-            "a pack takes from {} to {} stickers, not {stickers}",
-            PACK_SIZE.start(),
-            PACK_SIZE.end(),
+            tr_with(
+                "a pack takes from {} to {} stickers, not {}",
+                &[PACK_SIZE.start(), PACK_SIZE.end(), &stickers]
+            )
         );
         Ok(Self {
             title: title.to_string(),
@@ -104,7 +106,8 @@ pub struct AnimationInfo {
 
 impl FinishedSticker {
     pub fn still(image: RgbaImage) -> Result<Self> {
-        let file = encode_within(&image, MAX_STICKER_BYTES).context("it does not fit in 100 KB")?;
+        let file =
+            encode_within(&image, MAX_STICKER_BYTES).context(tr("it does not fit in 100 KB"))?;
         Ok(Self {
             file,
             image,
@@ -119,7 +122,7 @@ pub fn write_pack(
     info: &PackInfo,
     stickers: &[&FinishedSticker],
 ) -> Result<()> {
-    let first = stickers.first().context("the pack is empty")?;
+    let first = stickers.first().context(tr("the pack is empty"))?;
     let icon = encode_icon(&first.image)?;
 
     let mut zip = ZipWriter::new(destination);
@@ -144,7 +147,7 @@ fn encode_icon(sticker: &RgbaImage) -> Result<Vec<u8>> {
     icon.write_to(&mut Cursor::new(&mut file), ImageFormat::Png)?;
     ensure!(
         file.len() <= MAX_ICON_BYTES,
-        "the icon does not fit in 50 KB"
+        tr("the icon does not fit in 50 KB")
     );
     Ok(file)
 }

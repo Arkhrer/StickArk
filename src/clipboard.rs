@@ -7,6 +7,8 @@ use anyhow::{Context, Result, anyhow};
 use arboard::{Clipboard, Error, ImageData};
 use image::RgbaImage;
 
+use crate::language::tr;
+
 pub enum Copied {
     Files(Vec<PathBuf>),
     Image(RgbaImage),
@@ -15,7 +17,7 @@ pub enum Copied {
 /// Waits for the program that has the content, so do not call it in the thread
 /// of the window.
 pub fn read() -> Result<Copied> {
-    let mut clipboard = Clipboard::new().context("could not reach the clipboard")?;
+    let mut clipboard = Clipboard::new().context(tr("could not reach the clipboard"))?;
     // files come first: some programs also offer a picture of them, and the
     // file itself may be an animation
     if let Ok(files) = clipboard.get().file_list()
@@ -25,15 +27,15 @@ pub fn read() -> Result<Copied> {
     }
     match clipboard.get_image() {
         Ok(image) => to_image(image).map(Copied::Image),
-        Err(Error::ContentNotAvailable) => Err(anyhow!("there is no image to paste")),
-        Err(error) => Err(error).context("could not paste"),
+        Err(Error::ContentNotAvailable) => Err(anyhow!(tr("there is no image to paste"))),
+        Err(error) => Err(error).context(tr("could not paste")),
     }
 }
 
 fn to_image(image: ImageData) -> Result<RgbaImage> {
     let (width, height) = (image.width.try_into()?, image.height.try_into()?);
     RgbaImage::from_raw(width, height, image.bytes.into_owned())
-        .context("the copied image is incomplete")
+        .context(tr("the copied image is incomplete"))
 }
 
 #[cfg(test)]

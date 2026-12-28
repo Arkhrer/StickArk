@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::hash;
 use crate::correction::Correction;
+use crate::language::tr;
 use crate::maker::Options;
 use crate::sticker::Style;
 use crate::window::Look;
@@ -56,7 +57,7 @@ pub struct Storage {
 
 impl Storage {
     pub fn open() -> Result<Self> {
-        let folder = dirs::data_dir().context("could not find the folder for user data")?;
+        let folder = dirs::data_dir().context(tr("could not find the folder for user data"))?;
         Self::in_folder(folder.join("stickark"))
     }
 
@@ -65,7 +66,7 @@ impl Storage {
         let lock = File::create(folder.join("session.lock"))?;
         ensure!(
             lock.try_lock().is_ok(),
-            "another window is already open; this one will not be remembered"
+            tr("another window is already open; this one will not be remembered")
         );
         Ok(Self {
             folder,
@@ -90,7 +91,7 @@ impl Storage {
             // it may still be possible to recover something by hand
             let _ = fs::rename(&path, self.folder.join(BROKEN));
         }
-        session.context("could not read the last session")
+        session.context(tr("could not read the last session"))
     }
 
     pub fn save(&self, session: &Session) -> Result<()> {

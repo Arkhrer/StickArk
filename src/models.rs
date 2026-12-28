@@ -10,6 +10,7 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::engine::Report;
+use crate::language::{tr, tr_with};
 
 const MEGABYTE: usize = 1024 * 1024;
 
@@ -63,13 +64,13 @@ impl Model {
     /// Where the model is on disk, after downloading it if needed.
     pub fn path(&self, report: &Report) -> Result<PathBuf> {
         let folder = dirs::data_dir()
-            .context("could not find the folder for user data")?
+            .context(tr("could not find the folder for user data"))?
             .join("stickark/models");
         let path = folder.join(self.file_name);
         if !path.exists() {
             fs::create_dir_all(&folder)?;
             self.download(&path, report)
-                .with_context(|| format!("could not download {}", self.url))?;
+                .with_context(|| tr_with("could not download {}", &[&self.url]))?;
         }
         Ok(path)
     }
@@ -81,7 +82,7 @@ impl Model {
         let size = body.content_length().unwrap_or(0) as usize / MEGABYTE;
 
         let file = File::create(&partial)?;
-        let task = format!("Downloading {}, only once (MB)", self.file_name);
+        let task = tr_with("Downloading {}, only once (MB)", &[&self.file_name]);
         let hash = copy_with_hash(body.as_reader(), file, |copied| {
             report(&task, copied / MEGABYTE, size)
         })?;
@@ -89,7 +90,10 @@ impl Model {
         if hash != self.sha256 {
             fs::remove_file(&partial)?;
         }
-        ensure!(hash == self.sha256, "the file arrived damaged; try again");
+        ensure!(
+            hash == self.sha256,
+            tr("the file arrived damaged; try again")
+        );
         fs::rename(&partial, destination)?;
         Ok(())
     }

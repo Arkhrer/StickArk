@@ -24,6 +24,7 @@ use crate::clipboard::{self, Copied};
 use crate::engine::{Processor, Report};
 use crate::entry::name_of;
 use crate::film::Film;
+use crate::language::tr;
 use crate::maker::{Cutout, Maker, Recipe, Source};
 use crate::pack::FinishedSticker;
 use crate::session::{keep_image, keep_new_image};
@@ -270,7 +271,7 @@ fn recall(cache: &Cache, recipe: &Recipe, cutout_only: bool) -> Memory {
 }
 
 fn extract(file: &Path, moment: u32, folder: &Path) -> Result<PathBuf> {
-    let film = Film::open(file)?.context("the image is not animated")?;
+    let film = Film::open(file)?.context(tr("the image is not animated"))?;
     let frame = &film.frames[frame_index(&film.durations(), moment)];
     keep_new_image(folder, &frame.image)
 }
@@ -282,8 +283,8 @@ fn paste(folder: &Path) -> Result<Vec<(String, PathBuf)>> {
             .map(|file| (name_of(&file), file))
             .collect(),
         Copied::Image(image) => {
-            let file = keep_new_image(folder, &image).context("could not keep the image")?;
-            vec![("Pasted image".to_string(), file)]
+            let file = keep_new_image(folder, &image).context(tr("could not keep the image"))?;
+            vec![(tr("Pasted image").to_string(), file)]
         }
     })
 }
@@ -291,7 +292,7 @@ fn paste(folder: &Path) -> Result<Vec<(String, PathBuf)>> {
 fn open(file: PathBuf, keep_in: Option<&Path>) -> Result<Opened> {
     let source = Source::open(&file)?;
     let file = match keep_in {
-        Some(folder) => keep_image(folder, &file).context("could not copy the image")?,
+        Some(folder) => keep_image(folder, &file).context(tr("could not copy the image"))?,
         None => file,
     };
     Ok(Opened {
@@ -307,9 +308,9 @@ fn open(file: PathBuf, keep_in: Option<&Path>) -> Result<Opened> {
 /// window would wait for its answer forever.
 fn attempt<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
-        Err(anyhow!(
+        Err(anyhow!(tr(
             "something went wrong; the terminal has the details"
-        ))
+        )))
     })
 }
 

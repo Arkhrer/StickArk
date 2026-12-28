@@ -4,6 +4,7 @@ use anyhow::Result;
 use image::{Rgb, RgbImage};
 
 use crate::engine::{Engine, LoadedModel};
+use crate::language::tr;
 use crate::models::{self, Model};
 
 /// Images are processed in tiles, since a whole one may not fit in the memory
@@ -15,12 +16,12 @@ const OVERLAP: u32 = 32;
 
 /// Removes grain and JPEG artifacts.
 pub fn reduce_noise(engine: &mut Engine, images: &[RgbImage]) -> Result<Vec<RgbImage>> {
-    restore_all(engine, "Reducing noise", &models::SCUNET, 1, images)
+    restore_all(engine, tr("Reducing noise"), &models::SCUNET, 1, images)
 }
 
 /// Makes images four times larger, keeping the lines sharp.
 pub fn enlarge(engine: &mut Engine, images: &[RgbImage]) -> Result<Vec<RgbImage>> {
-    restore_all(engine, "Enlarging", &models::REAL_ESRGAN, 4, images)
+    restore_all(engine, tr("Enlarging"), &models::REAL_ESRGAN, 4, images)
 }
 
 /// Passes every image through a model that makes them `scale` times larger.

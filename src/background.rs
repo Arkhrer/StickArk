@@ -7,6 +7,7 @@ use image::{GrayImage, Luma, RgbImage};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
+use crate::language::tr;
 use crate::models::{self, Model};
 
 const MODEL_SIZE: u32 = 1024; // the model only takes squares of this size
@@ -97,7 +98,7 @@ fn ask(engine: &mut Engine, images: &[RgbImage], network: &Network) -> Result<Ve
     let mut model = engine.load(network.model, [1, 3, side, side])?;
     let mut masks = Vec::with_capacity(images.len());
     for image in images {
-        model.report("Finding the subject", masks.len(), images.len())?;
+        model.report(tr("Finding the subject"), masks.len(), images.len())?;
         let mut output = model.run(&to_model_input(image, network.spread))?;
         (network.to_opacity)(&mut output);
 
@@ -107,7 +108,7 @@ fn ask(engine: &mut Engine, images: &[RgbImage], network: &Network) -> Result<Ve
         let (width, height) = image.dimensions();
         masks.push(imageops::resize(&mask, width, height, FilterType::Lanczos3));
     }
-    model.report("Finding the subject", masks.len(), images.len())?;
+    model.report(tr("Finding the subject"), masks.len(), images.len())?;
     Ok(masks)
 }
 

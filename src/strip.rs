@@ -8,6 +8,7 @@ use image::{RgbImage, RgbaImage, imageops};
 use rayon::prelude::*;
 
 use crate::film::Film;
+use crate::language::tr;
 use crate::maker::Timing;
 use crate::timing::{LONGEST_PART, Side, find_loop, frame_index, marks, snap};
 
@@ -21,7 +22,7 @@ pub struct Strip {
 
 impl Strip {
     pub fn open(file: &Path) -> Result<Self> {
-        let film = Film::open(file)?.context("the image is not animated")?;
+        let film = Film::open(file)?.context(tr("the image is not animated"))?;
         let durations = film.durations();
         let samples: Vec<&RgbImage> = film.frames.iter().map(|frame| &frame.sample).collect();
         let best_loop = find_loop(&samples, &durations, LONGEST_PART);

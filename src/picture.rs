@@ -11,6 +11,7 @@ use crate::cleanup::{OldOutline, clean_cutout};
 use crate::edge_colors::recover_edge_colors;
 use crate::engine::Engine;
 use crate::fringes::clean_fringes;
+use crate::language::tr;
 use crate::restore::{enlarge, reduce_noise};
 
 /// The measures used by the cleanup assume an image between these sizes.
@@ -78,7 +79,7 @@ pub fn cut_out(
     let Some(method) = treatment.method else {
         return Ok(images.into_iter().map(to_rgba).collect());
     };
-    let masks = find_subjects(engine, &images, method).context("could not find the subject")?;
+    let masks = find_subjects(engine, &images, method).context(tr("could not find the subject"))?;
     Ok(images.into_iter().zip(&masks).map(with_alpha).collect())
 }
 
@@ -96,7 +97,7 @@ pub fn improve_cutouts(
     // blurred next to such sharp colors
     let mut alphas: Vec<RgbImage> = cutouts.iter().map(alpha_as_gray).collect();
     if treatment.enlarge {
-        alphas = enlarge_small(engine, alphas).context("could not enlarge the image")?;
+        alphas = enlarge_small(engine, alphas).context(tr("could not enlarge the image"))?;
     }
     let pairs = colors.into_iter().zip(alphas);
     Ok(pairs
@@ -120,10 +121,10 @@ fn improve(
         images = images.into_iter().map(without_fringes).collect();
     }
     if treatment.reduce_noise {
-        images = reduce_noise(engine, &images).context("could not reduce the noise")?;
+        images = reduce_noise(engine, &images).context(tr("could not reduce the noise"))?;
     }
     if treatment.enlarge {
-        images = enlarge_small(engine, images).context("could not enlarge the image")?;
+        images = enlarge_small(engine, images).context(tr("could not enlarge the image"))?;
     }
     Ok(images
         .into_iter()

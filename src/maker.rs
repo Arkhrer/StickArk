@@ -19,6 +19,7 @@ use crate::film::Film;
 use crate::fit::encode_to_fit;
 use crate::fringes::clean_fringes;
 use crate::gaps::open_gaps;
+use crate::language::{tr, tr_with};
 use crate::leftovers::trim_leftovers;
 use crate::lookalikes::restore_lookalikes;
 use crate::pack::{AnimationInfo, FinishedSticker};
@@ -123,7 +124,8 @@ enum Content {
 impl Source {
     pub fn open(path: &Path) -> Result<Self> {
         let name = path.display().to_string();
-        let content = Content::open(path).with_context(|| format!("could not open {name}"))?;
+        let content =
+            Content::open(path).with_context(|| tr_with("could not open {}", &[&name]))?;
         Ok(Self { name, content })
     }
 
@@ -217,7 +219,7 @@ impl Cutout {
             return FinishedSticker::still(stickers.remove(0));
         };
         let fitted = encode_to_fit(&stickers, &movement.shots, MAX_ANIMATION_BYTES)
-            .context("it does not fit in 500 KB; choose a shorter part")?;
+            .context(tr("it does not fit in 500 KB; choose a shorter part"))?;
         let seconds = (movement.end - movement.start) as f64 / 1000.0;
         Ok(FinishedSticker {
             file: fitted.file,
@@ -373,7 +375,7 @@ impl Maker {
         }
         ensure!(
             images.is_empty() || films.is_empty(),
-            "WhatsApp does not mix still and animated stickers in one pack; make two"
+            tr("WhatsApp does not mix still and animated stickers in one pack; make two")
         );
         if films.is_empty() {
             // all together in each model, which is faster
@@ -482,7 +484,7 @@ impl Maker {
     fn cut_film(&mut self, film: Film, options: &Options, image: Option<&str>) -> Result<Cutout> {
         let (start, end) = choose_part(&film, &options.timing);
         let shots = resample(&cut(&film.durations(), start, end), options.timing.rate);
-        ensure!(shots.len() > 1, "the chosen part has a single frame");
+        ensure!(shots.len() > 1, tr("the chosen part has a single frame"));
 
         let mut images: Vec<RgbaImage> = film.frames.into_iter().map(|frame| frame.image).collect();
         // no frame appears in two shots, so each one can be taken from the list
@@ -526,7 +528,7 @@ impl Maker {
         if self.engine.is_none() {
             self.engine = Some(Engine::start(self.processor, self.report.clone())?);
         }
-        self.engine.as_mut().context("the engine did not start")
+        self.engine.as_mut().context(tr("the engine did not start"))
     }
 }
 
@@ -652,7 +654,7 @@ fn draw_all(frames: &[RgbaImage], style: &Style) -> Result<Vec<RgbaImage>> {
         .par_iter()
         .filter_map(content_bounds)
         .reduce_with(join_bounds)
-        .context("there is nothing solid in it")?;
+        .context(tr("there is nothing solid in it"))?;
     Ok(frames
         .par_iter()
         .map(|frame| draw(frame, bounds, style))
@@ -660,7 +662,7 @@ fn draw_all(frames: &[RgbaImage], style: &Style) -> Result<Vec<RgbaImage>> {
 }
 
 fn failure(name: &str) -> String {
-    format!("could not make a sticker of {name}")
+    tr_with("could not make a sticker of {}", &[&name])
 }
 
 #[cfg(test)]

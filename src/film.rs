@@ -11,6 +11,8 @@ use image::codecs::webp::WebPDecoder;
 use image::imageops::{self, FilterType};
 use image::{AnimationDecoder, Frames, ImageFormat, ImageReader, Rgb, RgbImage, RgbaImage};
 
+use crate::language::tr;
+
 const MAX_SIZE: u32 = 1024; // larger frames would only waste memory
 const MAX_LENGTH: u32 = 60_000; // the rest of a longer file is ignored
 const SAMPLE_SIZE: u32 = 64;
@@ -36,7 +38,7 @@ impl Film {
         };
         let mut film = Film { frames: Vec::new() };
         for frame in frames {
-            let frame = frame.context("the animation is damaged")?;
+            let frame = frame.context(tr("the animation is damaged"))?;
             let (numerator, denominator) = frame.delay().numer_denom_ms();
             let duration = numerator / denominator.max(1);
             film.add(frame.into_buffer(), duration);

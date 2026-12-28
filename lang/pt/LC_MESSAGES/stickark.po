@@ -1,5 +1,5 @@
 # Brazilian Portuguese. Slint reads the texts of ui/*.slint from here while
-# compiling.
+# compiling, and src/language.rs reads the messages of the program.
 msgid ""
 msgstr ""
 "Project-Id-Version: stickark\n"
@@ -255,3 +255,166 @@ msgstr "Refazer"
 
 msgid "Select All"
 msgstr "Selecionar tudo"
+
+# The name of this folder, for the program to know which language is in use
+msgid "en"
+msgstr "pt"
+
+# What the program is doing
+msgid "Opening…"
+msgstr "Abrindo…"
+
+msgid "Starting…"
+msgstr "Começando…"
+
+msgid "Waiting…"
+msgstr "Na fila…"
+
+msgid "Almost there…"
+msgstr "Quase pronto…"
+
+msgid "Finding the subject"
+msgstr "Procurando o que recortar"
+
+msgid "Reducing noise"
+msgstr "Reduzindo ruído"
+
+msgid "Enlarging"
+msgstr "Ampliando"
+
+msgid "Downloading {}, only once (MB)"
+msgstr "Baixando {}, só desta vez (MB)"
+
+msgid "Saved to {}"
+msgstr "Salvo em {}"
+
+msgid "{} KB of 100"
+msgstr "{} KB de 100"
+
+msgid "{} KB of 500 · {} s · {} frames per second · quality {}"
+msgstr "{} KB de 500 · {} s · {} quadros por segundo · qualidade {}"
+
+msgid " · a shorter part would look better"
+msgstr " · um trecho mais curto ficaria melhor"
+
+msgid "Images"
+msgstr "Imagens"
+
+msgid "Pasted image"
+msgstr "Imagem colada"
+
+# What is missing, or went wrong. These start in lower case, because they may
+# come after another one and a colon
+msgid "the pack needs a title"
+msgstr "falta o nome do pacote"
+
+msgid "the pack needs an author"
+msgstr "falta o autor do pacote"
+
+msgid "a pack takes from {} to {} stickers, not {}"
+msgstr "um pacote leva de {} a {} stickers, não {}"
+
+msgid "fix or remove the sticker that failed"
+msgstr "corrija ou remova o sticker que falhou"
+
+msgid "some stickers are not ready yet"
+msgstr "alguns stickers ainda não estão prontos"
+
+msgid "the pack is empty"
+msgstr "o pacote está vazio"
+
+msgid "no sticker is selected"
+msgstr "nenhum sticker está selecionado"
+
+msgid "the sticker is not ready yet"
+msgstr "o sticker ainda não está pronto"
+
+msgid "WhatsApp does not mix still and animated stickers in one pack; make two"
+msgstr "o WhatsApp não mistura parados e animados no mesmo pacote; faça dois"
+
+msgid "it does not fit in 500 KB; choose a shorter part"
+msgstr "não coube em 500 KB; escolha um trecho mais curto"
+
+msgid "it does not fit in 100 KB"
+msgstr "não coube em 100 KB"
+
+msgid "the icon does not fit in 50 KB"
+msgstr "o ícone não coube em 50 KB"
+
+msgid "the chosen part has a single frame"
+msgstr "o trecho escolhido tem um quadro só"
+
+msgid "there is nothing solid in it"
+msgstr "não sobrou nada sólido na imagem"
+
+msgid "could not open {}"
+msgstr "não consegui abrir {}"
+
+msgid "could not make a sticker of {}"
+msgstr "não consegui fazer um sticker de {}"
+
+msgid "the image is not animated"
+msgstr "a imagem não é animada"
+
+msgid "the animation is damaged"
+msgstr "a animação está danificada"
+
+msgid "could not find the subject"
+msgstr "não achei o que recortar"
+
+msgid "could not enlarge the image"
+msgstr "não consegui ampliar a imagem"
+
+msgid "could not reduce the noise"
+msgstr "não consegui reduzir o ruído"
+
+msgid "the engine did not start"
+msgstr "o motor dos modelos não iniciou"
+
+msgid "could not download {}"
+msgstr "não consegui baixar {}"
+
+msgid "the file arrived damaged; try again"
+msgstr "o arquivo chegou danificado; tente de novo"
+
+msgid "could not find the folder for user data"
+msgstr "não encontrei a pasta de dados do usuário"
+
+msgid "another window is already open; this one will not be remembered"
+msgstr "já existe outra janela aberta; esta não será lembrada"
+
+msgid "could not read the last session"
+msgstr "não consegui ler a última sessão"
+
+msgid "could not save the session"
+msgstr "não consegui salvar a sessão"
+
+msgid "there is no session"
+msgstr "não há sessão"
+
+msgid "could not read a correction"
+msgstr "não consegui ler uma correção"
+
+msgid "Could not save {}: {}"
+msgstr "Não consegui salvar {}: {}"
+
+msgid "could not reach the clipboard"
+msgstr "não consegui acessar a área de transferência"
+
+msgid "there is no image to paste"
+msgstr "não há imagem para colar"
+
+msgid "could not paste"
+msgstr "não consegui colar"
+
+msgid "the copied image is incomplete"
+msgstr "a imagem copiada está incompleta"
+
+msgid "could not keep the image"
+msgstr "não consegui guardar a imagem"
+
+msgid "could not copy the image"
+msgstr "não consegui copiar a imagem"
+
+msgid "something went wrong; the terminal has the details"
+msgstr "algo deu errado; os detalhes estão no terminal"

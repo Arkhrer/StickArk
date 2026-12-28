@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::fmt::Display;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 use crate::color::{read_color, write_color};
 use crate::correction::{Canvas, Correction, Stroke};
 use crate::entry::{Sticker, from_slint_color, name_of, to_choices, to_slint, to_slint_color};
+use crate::language::{self, decimal, tr, tr_with};
 use crate::maker::{Cutout, Options, Timing};
 use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::player::{PartPlayer, Player, StickerPlayer};
@@ -36,6 +38,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Opens the window with some images and waits until it is closed.
 pub fn run(files: &[PathBuf]) -> Result<()> {
     let window = MainWindow::new()?;
+    language::follow(&window.global::<Language>().get_code())?;
     let app = Rc::new(RefCell::new(App::new(&window)));
     let text = window.global::<ColorText>();
     text.on_write(|color| write_color(from_slint_color(color)).into());
@@ -114,7 +117,7 @@ fn with<T, F: Fn(&mut App, T)>(app: &Rc<RefCell<App>>, change: F) -> impl Fn(T) 
 
 /// Shows the file dialog of the system, without freezing the window.
 fn choose_images(app: Rc<RefCell<App>>) {
-    let dialog = AsyncFileDialog::new().add_filter("Images", &EXTENSIONS);
+    let dialog = AsyncFileDialog::new().add_filter(tr("Images"), &EXTENSIONS);
     let task = async move {
         if let Some(files) = dialog.pick_files().await {
             let files: Vec<PathBuf> = files.iter().map(|file| file.path().into()).collect();
@@ -152,8 +155,8 @@ fn save(app: Rc<RefCell<App>>, prepare: fn(&App) -> Result<Document>) {
             let path = with_extension(file.path(), extension);
             app.borrow_mut()
                 .say(match fs::write(&path, &document.content) {
-                    Ok(()) => format!("Saved to {}", path.display()),
-                    Err(error) => format!("Could not save {}: {error}", path.display()),
+                    Ok(()) => tr_with("Saved to {}", &[&path.display()]),
+                    Err(error) => tr_with("Could not save {}: {}", &[&path.display(), &error]),
                 });
         }
     };
@@ -397,7 +400,7 @@ impl App {
             .try_for_each(|correction| keep_correction(&images, correction));
         match kept.and_then(|()| storage.save(&session)) {
             Ok(()) => self.last_saved = session,
-            Err(error) => self.notice = format!("could not save the session: {error:#}"),
+            Err(error) => self.notice = format!("{}: {error:#}", tr("could not save the session")),
         }
     }
 
@@ -546,8 +549,10 @@ impl App {
         let selected = self
             .in_tab()
             .find(|sticker| Some(sticker.id) == self.selected);
-        let sticker = selected.context("no sticker is selected")?;
-        let finished = sticker.ready().context("the sticker is not ready yet")?;
+        let sticker = selected.context(tr("no sticker is selected"))?;
+        let finished = sticker
+            .ready()
+            .context(tr("the sticker is not ready yet"))?;
         Ok(Document {
             name: sticker.name.clone(),
             extension: "webp",
@@ -569,10 +574,13 @@ impl App {
         let info = PackInfo::new(title, &self.author, self.in_tab().count())?;
         ensure!(
             self.in_tab().all(|sticker| sticker.problem.is_none()),
-            "fix or remove the sticker that failed"
+            tr("fix or remove the sticker that failed")
         );
         let stickers: Option<Vec<_>> = self.in_tab().map(Sticker::ready).collect();
-        Ok((info, stickers.context("some stickers are not ready yet")?))
+        Ok((
+            info,
+            stickers.context(tr("some stickers are not ready yet"))?,
+        ))
     }
 
     fn pack_to_save(&self) -> Result<Document> {
@@ -963,11 +971,11 @@ impl App {
     }
 
     fn read_correction(&self, file: &Path) -> Result<Correction> {
-        let storage = self.storage.as_ref().context("there is no session")?;
+        let storage = self.storage.as_ref().context(tr("there is no session"))?;
         fs::read(storage.images().join(file))
             .map_err(anyhow::Error::from)
             .and_then(|file| Correction::from_png(&file))
-            .context("could not read a correction")
+            .context(tr("could not read a correction"))
     }
 
     /// Opens or closes the brush.
@@ -1102,7 +1110,7 @@ impl App {
             let (id, file, recipe) = (sticker.id, sticker.file.clone(), sticker.recipe.clone());
             self.workers.cut_out(id, file, recipe);
             self.cutting = Some(id);
-            self.progress = "Starting…".to_string();
+            self.progress = tr("Starting…").to_string();
         }
         if self.quick_busy {
             return;
@@ -1280,7 +1288,7 @@ impl App {
         let Some(sticker) = selected else {
             let opening = self.opening.is_some();
             window.set_picture(Image::default());
-            window.set_message(if opening { "Opening…" } else { "" }.into());
+            window.set_message(if opening { tr("Opening…") } else { "" }.into());
             window.set_details("".into());
             return;
         };
@@ -1292,9 +1300,9 @@ impl App {
         } else if self.cutting == Some(sticker.id) {
             &self.progress
         } else if sticker.needs_cutout() {
-            "Waiting…"
+            tr("Waiting…")
         } else if sticker.finished.is_none() {
-            "Almost there…"
+            tr("Almost there…")
         } else {
             "" // the previous version stays there while the next one is made
         };
@@ -1327,15 +1335,16 @@ fn show_part(window: &MainWindow, strip: &Strip, (start, end): (u32, u32)) {
 fn describe(sticker: &FinishedSticker) -> String {
     let size = sticker.file.len().div_ceil(1000);
     match &sticker.animation {
-        None => format!("{size} KB of 100"),
+        None => tr_with("{} KB of 100", &[&size]),
         Some(animation) => {
-            format!(
-                "{size} KB of 500 · {:.1} s · {:.0} frames per second · quality {}",
-                (animation.end - animation.start) as f64 / 1000.0,
-                animation.rate,
-                animation.quality
+            let seconds = decimal((animation.end - animation.start) as f64 / 1000.0);
+            let numbers: [&dyn Display; 4] =
+                [&size, &seconds, &animation.rate.round(), &animation.quality];
+            tr_with(
+                "{} KB of 500 · {} s · {} frames per second · quality {}",
+                &numbers,
             ) + if animation.quality < LOW_QUALITY {
-                " · a shorter part would look better"
+                tr(" · a shorter part would look better")
             } else {
                 ""
             }
