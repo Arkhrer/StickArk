@@ -4,13 +4,14 @@
 
 use image::RgbaImage;
 
-use crate::distance::near;
+use crate::distance::{distance_to, near};
 use crate::grid::{Grid, Mask};
 use crate::regions::{Neighbors, keep_regions};
 use crate::white_outline::find_white_outline;
 
 const CERTAIN: f32 = 0.6; // alpha from which a pixel surely belongs to the character
 const DOUBTFUL: f32 = 0.06; // average alpha that tells a doubtful area from a real hole
+const SOFT_EDGE: u32 = 5; // how far the edge of a hole may be soft
 const MIN_AREA: f32 = 0.01; // smaller pieces, relative to the whole, are leftovers
 
 /// What to do with a white outline that came with the image.
@@ -85,11 +86,25 @@ fn silhouette(alpha: &Grid<f32>) -> Mask {
 
     // a hole between arm and body has almost no alpha; a doubtful area has some
     let holes = holes(&certain);
+    let depth = distance_to(&certain, SOFT_EDGE);
     let doubtful = keep_regions(&holes, Neighbors::Sides, |region| {
-        let sum: f32 = region.iter().map(|&(x, y)| alpha.get(x, y)).sum();
-        sum / region.len() as f32 > DOUBTFUL
+        alpha_in_the_middle(region, alpha, &depth) > DOUBTFUL
     });
     certain.or(&doubtful)
+}
+
+/// The average alpha of a hole, without its edge. The edge is always soft, and
+/// in a small hole it is most of the area.
+fn alpha_in_the_middle(hole: &[(u32, u32)], alpha: &Grid<f32>, depth: &Grid<f32>) -> f32 {
+    let depth_at = |&(x, y): &(u32, u32)| depth.get(x, y);
+    let deepest = hole.iter().map(depth_at).fold(0.0, f32::max);
+    let enough = (deepest * 0.7).min(SOFT_EDGE as f32);
+
+    let middle = hole.iter().filter(|pixel| depth_at(pixel) >= enough);
+    let (sum, count) = middle.fold((0.0, 0), |(sum, count), &(x, y)| {
+        (sum + alpha.get(x, y), count + 1)
+    });
+    sum / count as f32
 }
 
 /// Drops the pieces that are too small to be part of the character.
@@ -204,6 +219,17 @@ mod tests {
 
         assert_eq!(clean.get_pixel(35, 35)[3], 255);
         assert_eq!(clean.get_pixel(65, 65)[3], 0);
+    }
+
+    #[test]
+    fn a_small_hole_may_have_soft_edges() {
+        let dirty = cutout(|x, y| match (x, y) {
+            (41..47, 41..47) => Some(0),
+            (40..48, 40..48) => Some(90),
+            _ => None,
+        });
+        let clean = clean_cutout(&dirty, OldOutline::Keep).unwrap();
+        assert_eq!(clean.get_pixel(44, 44)[3], 0);
     }
 
     #[test]

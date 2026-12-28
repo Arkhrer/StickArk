@@ -31,6 +31,10 @@ use crate::webp;
 /// WhatsApp refuses animations larger than this, in bytes.
 const MAX_ANIMATION_BYTES: usize = 500_000;
 
+/// Change this when what comes after the models starts to give another result.
+/// Unlike the version of the cache, it keeps what the models answered.
+const FINISH_VERSION: u32 = 1;
+
 /// Everything that changes the cutout. A new choice here means doing the slow
 /// step again, unlike a new `Style`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -82,7 +86,7 @@ pub struct Recipe {
 
 impl Recipe {
     pub fn cutout_key(&self) -> String {
-        cache::key(&(&self.image, &self.options))
+        cache::key(&(FINISH_VERSION, &self.image, &self.options))
     }
 
     fn frame_key(&self, frame: usize, size: u32) -> String {
@@ -90,12 +94,8 @@ impl Recipe {
     }
 
     pub fn sticker_key(&self) -> String {
-        match &self.correction {
-            None => cache::key(&(&self.image, &self.options, &self.style)),
-            Some(correction) => {
-                cache::key(&(&self.image, &self.options, &self.style, correction.id()))
-            }
-        }
+        let correction = self.correction.as_ref().map(|correction| correction.id());
+        cache::key(&(self.cutout_key(), &self.style, correction))
     }
 }
 
