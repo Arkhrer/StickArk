@@ -1,0 +1,20 @@
+import { Palette } from "std-widgets.slint";
+
+/// The colors of the window, by what they are for.
+export global Theme {
+    out property <brush> background: Palette.background;
+    out property <brush> foreground: Palette.foreground;
+    out property <brush> secondary: Palette.foreground.transparentize(0.35); // less important text
+    out property <brush> control: Palette.control-background;
+    out property <brush> border: Palette.border;
+
+    // what is selected, and the text over it
+    out property <brush> selection: Palette.accent-background;
+    out property <brush> on-selection: Palette.accent-foreground;
+    // thin things that are active, like the ends of the chosen part
+    out property <brush> active: Palette.accent-background;
+
+    // the brush
+    out property <color> bring-back: #1f9d55;
+    out property <color> erase: #d64545;
+}

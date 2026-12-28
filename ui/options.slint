@@ -1,4 +1,5 @@
-import { Button, CheckBox, ComboBox, Palette, ScrollView, Slider } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, ScrollView, Slider } from "std-widgets.slint";
+import { Theme } from "theme.slint";
 
 /// What a person can choose about a sticker.
 export struct Choices {
@@ -16,7 +17,7 @@ export struct Choices {
 }
 
 component Heading inherits Text {
-    color: Palette.foreground;
+    color: Theme.foreground;
     font-weight: 600;
 }
 
@@ -32,13 +33,13 @@ component Pixels inherits VerticalLayout {
     HorizontalLayout {
         Text {
             text: root.label;
-            color: Palette.foreground;
+            color: Theme.foreground;
             horizontal-stretch: 1;
         }
 
         Text {
             text: root.value == 0 ? @tr("none") : @tr("{} px", root.value);
-            color: Palette.foreground.transparentize(0.35);
+            color: Theme.secondary;
         }
     }
 

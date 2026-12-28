@@ -1,4 +1,5 @@
-import { Button, CheckBox, Palette, Slider } from "std-widgets.slint";
+import { Button, CheckBox, Slider } from "std-widgets.slint";
+import { Theme } from "theme.slint";
 
 /// How a stroke begins. The position and the size are in pixels of the picture.
 export struct Brush {
@@ -38,7 +39,7 @@ component Board inherits Rectangle {
     property <length> scale: root.ready ? min((root.width - 16px) / root.picture.width,
         (root.height - 16px) / root.picture.height) * root.zoom : 1px;
     property <bool> keeping: area.painting ? area.stroke-keeps : root.keep;
-    property <color> tint: root.keeping ? #1f9d55 : #d64545;
+    property <color> tint: root.keeping ? Theme.bring-back : Theme.erase;
 
     function spot() -> Spot {
         return {
@@ -57,7 +58,7 @@ component Board inherits Rectangle {
         return clamp(position, min(half, total / 2), total - min(half, total / 2));
     }
 
-    background: Palette.control-background;
+    background: Theme.control;
     border-radius: 8px;
     clip: true;
     accessible-role: image;
@@ -185,7 +186,7 @@ component Board inherits Rectangle {
         height: 132px;
         border-radius: 8px;
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Theme.border;
         background: #efe8de;
 
         Image {
@@ -201,7 +202,7 @@ component Board inherits Rectangle {
         text: root.message == "" ? @tr("Getting the cutout…") : root.message;
         wrap: word-wrap;
         horizontal-alignment: center;
-        color: Palette.foreground;
+        color: Theme.foreground;
     }
 }
 
@@ -268,7 +269,7 @@ export component Editor inherits VerticalLayout {
 
         Text {
             text: @tr("Size");
-            color: Palette.foreground;
+            color: Theme.foreground;
             vertical-alignment: center;
         }
 
@@ -307,7 +308,7 @@ export component Editor inherits VerticalLayout {
 
     Text {
         text: @tr("The right button does the opposite. Wheel: zoom. Ctrl + wheel: size. Middle button: move the image. Over blurs, turn “Follow the edges” off.");
-        color: Palette.foreground.transparentize(0.35);
+        color: Theme.secondary;
         wrap: word-wrap;
     }
 }

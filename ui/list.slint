@@ -1,4 +1,5 @@
-import { Button, ListView, Palette } from "std-widgets.slint";
+import { Button, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
 
 export enum Status { waiting, working, ready, failed }
 
@@ -17,8 +18,8 @@ component Row inherits Rectangle {
 
     height: 72px;
     border-radius: 6px;
-    background: root.current ? Palette.accent-background
-        : area.has-hover ? Palette.control-background
+    background: root.current ? Theme.selection
+        : area.has-hover ? Theme.control
         : transparent;
     animate background { duration: 120ms; }
 
@@ -40,7 +41,7 @@ component Row inherits Rectangle {
         }
 
         VerticalLayout {
-            property <color> color: root.current ? Palette.accent-foreground : Palette.foreground;
+            property <color> color: root.current ? Theme.on-selection : Theme.foreground;
 
             alignment: center;
             spacing: 2px;

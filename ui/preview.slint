@@ -1,4 +1,5 @@
-import { Button, Palette } from "std-widgets.slint";
+import { Button } from "std-widgets.slint";
+import { Theme } from "theme.slint";
 
 enum Backdrop { light, dark, checkers }
 
@@ -80,12 +81,12 @@ export component Preview inherits VerticalLayout {
             width: min(label.preferred-width + 32px, parent.width - 48px);
             height: label.preferred-height + 24px;
             border-radius: 8px;
-            background: Palette.background;
+            background: Theme.background;
 
             label := Text {
                 width: parent.width - 32px;
                 text: root.message;
-                color: Palette.foreground;
+                color: Theme.foreground;
                 wrap: word-wrap;
                 horizontal-alignment: center;
             }
@@ -94,7 +95,7 @@ export component Preview inherits VerticalLayout {
 
     Text {
         text: root.details;
-        color: Palette.foreground.transparentize(0.35);
+        color: Theme.secondary;
         overflow: elide;
     }
 }
