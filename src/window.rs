@@ -41,11 +41,13 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 pub fn run(files: &[PathBuf]) -> Result<()> {
     let window = MainWindow::new()?;
     let settings_window = SettingsWindow::new()?;
+    let about_window = AboutWindow::new()?;
     // nothing was chosen yet, so this is the language of the system
     let system_language = window.global::<Language>().get_code();
     let settings = settings::load();
     let apply = {
-        let windows = (window.as_weak(), settings_window.as_weak());
+        let main = window.as_weak();
+        let others = (settings_window.as_weak(), about_window.as_weak());
         move |settings: &Settings| -> Result<()> {
             language::use_language(match settings.language {
                 LanguageChoice::System => &system_language,
@@ -53,9 +55,14 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
                 LanguageChoice::Portuguese => language::PORTUGUESE,
             })?;
             // each window has its own `Theme`
-            if let (Some(main), Some(other)) = (windows.0.upgrade(), windows.1.upgrade()) {
+            if let Some(main) = main.upgrade() {
                 main.global::<Theme>().invoke_use(settings.look);
-                other.global::<Theme>().invoke_use(settings.look);
+            }
+            if let Some(window) = others.0.upgrade() {
+                window.global::<Theme>().invoke_use(settings.look);
+            }
+            if let Some(window) = others.1.upgrade() {
+                window.global::<Theme>().invoke_use(settings.look);
             }
             Ok(())
         }
@@ -63,7 +70,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     apply(&settings)?;
     settings_window.set_settings(settings.clone());
     settings_window.set_has_graphics_card(has_graphics_card());
-    settings_window.set_version(env!("CARGO_PKG_VERSION").into());
+    about_window.set_version(env!("CARGO_PKG_VERSION").into());
 
     let app = Rc::new(RefCell::new(App::new(&window, settings)));
     let text = window.global::<ColorText>();
@@ -142,33 +149,47 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
         let window = settings_window.as_weak();
         move || hide(&window)
     });
+    about_window.on_dismiss({
+        let window = about_window.as_weak();
+        move || hide(&window)
+    });
     window.on_open_settings({
         let (app, window) = (app.clone(), settings_window.as_weak());
-        move || {
-            let shown = window.upgrade().map_or(Ok(()), |window| window.show());
-            if let Err(error) = shown {
-                app.borrow_mut().say(error.to_string());
-            }
-        }
+        move || show(&window, &app)
     });
-    window.on_quit({
-        let windows = (window.as_weak(), settings_window.as_weak());
+    window.on_open_about({
+        let (app, window) = (app.clone(), about_window.as_weak());
+        move || show(&window, &app)
+    });
+    // the program only ends when no window is left
+    let hide_others = {
+        let windows = (settings_window.as_weak(), about_window.as_weak());
         move || {
             hide(&windows.0);
             hide(&windows.1);
         }
-    });
-    // the program only ends when no window is left
-    window.window().on_close_requested({
-        let window = settings_window.as_weak();
+    };
+    window.on_quit({
+        let (window, hide_others) = (window.as_weak(), hide_others.clone());
         move || {
+            hide_others();
             hide(&window);
-            CloseRequestResponse::HideWindow
         }
+    });
+    window.window().on_close_requested(move || {
+        hide_others();
+        CloseRequestResponse::HideWindow
     });
     window.run()?;
     app.borrow_mut().save_session();
     Ok(())
+}
+
+fn show(window: &slint::Weak<impl ComponentHandle>, app: &RefCell<App>) {
+    let shown = window.upgrade().map_or(Ok(()), |window| window.show());
+    if let Err(error) = shown {
+        app.borrow_mut().say(error.to_string());
+    }
 }
 
 fn hide(window: &slint::Weak<impl ComponentHandle>) {

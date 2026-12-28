@@ -31,6 +31,12 @@ export component Heading inherits Text {
     letter-spacing: Theme.neutro ? 1.3px : 0px;
 }
 
+/// An explanation below something.
+export component Note inherits Text {
+    color: Theme.secondary;
+    wrap: word-wrap;
+}
+
 export component Button inherits HorizontalLayout {
     in property <string> text;
     in property <string> label: root.text; // for screen readers

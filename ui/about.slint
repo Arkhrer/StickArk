@@ -1,0 +1,56 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Button, Note } from "controls.slint";
+import { Theme } from "theme.slint";
+
+export component AboutWindow inherits Window {
+    in property <string> version;
+    callback dismiss();
+
+    title: @tr("About StickArk");
+    width: 400px;
+    background: Theme.background;
+    default-font-family: Theme.font;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            Text {
+                text: "StickArk " + root.version;
+                color: Theme.foreground;
+                font-size: 1.3rem;
+                font-weight: 600;
+            }
+
+            Note { text: @tr("Turns images and GIFs into stickers for WhatsApp. It is not made by WhatsApp."); }
+
+            Note { text: @tr("Models: BEN3 (Prama LLC), BiRefNet (Peng Zheng et al.), S3OD (Orest Kupyn et al.), SCUNet (Kai Zhang et al.) and Real-ESRGAN (Xintao Wang et al.)."); }
+
+            Text {
+                text: "Built with DINOv3"; // the base of the three models that find the subject
+                color: Theme.foreground;
+            }
+
+            AboutSlint { height: 90px; }
+
+            HorizontalLayout {
+                alignment: end;
+
+                Button {
+                    text: @tr("Close");
+                    clicked => { root.dismiss(); }
+                }
+            }
+        }
+    }
+}

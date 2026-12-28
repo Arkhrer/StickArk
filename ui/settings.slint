@@ -1,5 +1,4 @@
-import { AboutSlint } from "std-widgets.slint";
-import { Button, CheckBox, ComboBox, Heading } from "controls.slint";
+import { Button, CheckBox, ComboBox, Heading, Note } from "controls.slint";
 import { Look, Theme } from "theme.slint";
 
 @rust-attr(derive(serde::Deserialize, serde::Serialize))
@@ -32,15 +31,9 @@ component Field inherits HorizontalLayout {
     @children
 }
 
-component Note inherits Text {
-    color: Theme.secondary;
-    wrap: word-wrap;
-}
-
 export component SettingsWindow inherits Window {
     in-out property <Settings> settings;
     in property <bool> has-graphics-card: true;
-    in property <string> version;
     callback edited();
     callback dismiss();
 
@@ -133,27 +126,6 @@ export component SettingsWindow inherits Window {
             }
 
             Note { text: @tr("It takes up to 1 GB. Without it, the models run again whenever the program opens, and also when you go back to an animation and change its look."); }
-
-            Rectangle { height: 4px; }
-
-            Heading { title: @tr("About"); }
-
-            Text {
-                text: "StickArk " + root.version;
-                color: Theme.foreground;
-                font-weight: 600;
-            }
-
-            Note { text: @tr("Turns images and GIFs into stickers for WhatsApp. It is not made by WhatsApp."); }
-
-            Note { text: @tr("Models: BEN3 (Prama LLC), BiRefNet (Peng Zheng et al.), S3OD (Orest Kupyn et al.), SCUNet (Kai Zhang et al.) and Real-ESRGAN (Xintao Wang et al.)."); }
-
-            Text {
-                text: "Built with DINOv3"; // the base of the three models that find the subject
-                color: Theme.foreground;
-            }
-
-            AboutSlint { height: 90px; }
 
             HorizontalLayout {
                 alignment: end;

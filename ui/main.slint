@@ -1,4 +1,5 @@
 import { VerticalBox } from "std-widgets.slint";
+import { AboutWindow } from "about.slint";
 import { Button } from "controls.slint";
 import { Item, Status, StickerList } from "list.slint";
 import { Choices, OptionsPanel } from "options.slint";
@@ -11,7 +12,7 @@ import { Language } from "language.slint";
 import { LanguageChoice, Settings, SettingsWindow } from "settings.slint";
 import { Look, Theme } from "theme.slint";
 
-export { ColorText, Language, LanguageChoice, Look, ReadColor, Settings, SettingsWindow, Theme }
+export { AboutWindow, ColorText, Language, LanguageChoice, Look, ReadColor, Settings, SettingsWindow, Theme }
 
 export component MainWindow inherits Window {
     in property <[Item]> items;
@@ -55,6 +56,7 @@ export component MainWindow inherits Window {
     callback use-style-on-all();
     callback reset-style();
     callback open-settings();
+    callback open-about();
     callback quit();
     callback part-grabbed();
     callback part-start-moved(float);
@@ -183,6 +185,16 @@ export component MainWindow inherits Window {
                 shortcut: @keys(Control + Comma);
                 role: MenuItemRole.preferences;
                 activated => { root.open-settings(); }
+            }
+        }
+
+        Menu {
+            title: @tr("Help");
+
+            MenuItem {
+                title: @tr("About StickArk");
+                role: MenuItemRole.about;
+                activated => { root.open-about(); }
             }
         }
     }
