@@ -99,7 +99,7 @@ fn is_surrounded(white: &Mask, character: &Mask, max_width: u32) -> bool {
 
 /// How many steps it takes to reach each pixel from `start`, walking only on
 /// `path`. `None` where it takes more than `max_steps` or there is no way.
-fn steps_from(start: &Mask, path: &Mask, max_steps: u32) -> Grid<Option<u32>> {
+pub fn steps_from(start: &Mask, path: &Mask, max_steps: u32) -> Grid<Option<u32>> {
     let (width, height) = start.size();
     let mut steps = start.map(|inside| inside.then_some(0));
     let mut queue: VecDeque<(u32, u32)> = (0..height)

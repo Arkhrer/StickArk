@@ -18,6 +18,7 @@ use crate::engine::{Engine, Processor, Report};
 use crate::film::Film;
 use crate::fit::encode_to_fit;
 use crate::fringes::clean_fringes;
+use crate::leftovers::trim_leftovers;
 use crate::pack::{AnimationInfo, FinishedSticker};
 use crate::palette::Palette;
 use crate::picture::{
@@ -35,7 +36,7 @@ const MAX_ANIMATION_BYTES: usize = 500_000;
 
 /// Change this when what comes after the models starts to give another result.
 /// Unlike the version of the cache, it keeps what the models answered.
-const FINISH_VERSION: u32 = 2;
+const FINISH_VERSION: u32 = 3;
 
 /// The same as `SMALLEST_PIECE`, for animations whose movement already told
 /// which small pieces, like the tip of a finger, are of the character.
@@ -590,6 +591,11 @@ fn finish_frames(
     if had_background && let Some(palette) = Palette::learn(&frames) {
         frames = rescue(frames, &palette);
         smallest_piece = SMALLEST_MOVING_PIECE;
+        if !options.keep_outline {
+            frames
+                .par_iter_mut()
+                .for_each(|frame| trim_leftovers(frame, &palette));
+        }
     }
     let frames = steady(&frames, !had_background);
     if !had_background && !options.clean {

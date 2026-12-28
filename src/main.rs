@@ -13,6 +13,7 @@ mod fit;
 mod flow;
 mod fringes;
 mod grid;
+mod leftovers;
 mod maker;
 mod models;
 mod outline;
