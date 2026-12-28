@@ -8,7 +8,6 @@ mod engine;
 mod entry;
 mod film;
 mod fit;
-#[cfg_attr(not(test), expect(dead_code))] // until the brush uses it
 mod flow;
 mod fringes;
 mod grid;
@@ -22,6 +21,8 @@ mod player;
 mod prepare;
 mod regions;
 mod restore;
+#[cfg_attr(not(test), expect(dead_code))] // until the brush uses it
+mod separate;
 mod session;
 mod shadow;
 mod steady;
