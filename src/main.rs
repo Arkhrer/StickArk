@@ -1,3 +1,5 @@
+#[cfg_attr(not(test), expect(dead_code))] // for now, only the tests use it
+mod apng;
 mod background;
 mod cache;
 mod cleanup;

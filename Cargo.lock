@@ -4761,6 +4761,7 @@ dependencies = [
  "image",
  "libwebp-sys",
  "ort",
+ "png",
  "rayon",
  "rfd",
  "serde",
