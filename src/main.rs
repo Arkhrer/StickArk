@@ -8,6 +8,8 @@ mod engine;
 mod entry;
 mod film;
 mod fit;
+#[cfg_attr(not(test), expect(dead_code))] // until the brush uses it
+mod flow;
 mod fringes;
 mod grid;
 mod maker;
