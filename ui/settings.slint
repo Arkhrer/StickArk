@@ -114,7 +114,7 @@ export component SettingsWindow inherits Window {
 
             Note {
                 text: root.has-graphics-card
-                    ? @tr("BEN3 takes about 5 GB of its memory, and BiRefNet, 8 GB. Without the card everything still works, but takes longer. A change is valid from the next image on.")
+                    ? @tr("BEN3 and S3OD take about 5 GB of its memory, and BiRefNet, 8 GB. Without the card everything still works, but takes longer. A change is valid from the next image on.")
                     : @tr("No graphics card was found, so the processor does everything.");
             }
 
@@ -130,10 +130,10 @@ export component SettingsWindow inherits Window {
 
             Note { text: @tr("Turns images and GIFs into stickers for WhatsApp. It is not made by WhatsApp."); }
 
-            Note { text: @tr("Models: BEN3 (Prama LLC), BiRefNet (Peng Zheng et al.), ISNet (SkyTNT), SCUNet (Kai Zhang et al.) and Real-ESRGAN (Xintao Wang et al.)."); }
+            Note { text: @tr("Models: BEN3 (Prama LLC), BiRefNet (Peng Zheng et al.), S3OD (Orest Kupyn et al.), SCUNet (Kai Zhang et al.) and Real-ESRGAN (Xintao Wang et al.)."); }
 
             Text {
-                text: "Built with DINOv3"; // the license asks for these words
+                text: "Built with DINOv3"; // the base of the three models that find the subject
                 color: Theme.foreground;
             }
 

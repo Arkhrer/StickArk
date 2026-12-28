@@ -37,11 +37,12 @@ pub const BIREFNET: Model = Model {
     sha256: "fd5a91da7526e6ddd9c4eaad95a95a615ef7aab694d6348f5f0fae47e9092b2b",
 };
 
-/// The same task, trained only with anime. By SkyTNT.
-pub const ISNET: Model = Model {
-    file_name: "isnet-anime.onnx",
-    url: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx",
-    sha256: "f15622d853e8260172812b657053460e20806f04b9e05147d49af7bed31a6e99",
+/// The same task, with cleaner edges. By Orest Kupyn et al.; converted to ONNX
+/// for this program.
+pub const S3OD: Model = Model {
+    file_name: "s3od.onnx",
+    url: "https://github.com/Arkhrer/StickArk/releases/download/models-1/s3od.onnx",
+    sha256: "46c1b79b8d7e04f347a8402310cc416b5e0b2920b5359737508163d9f9560991",
 };
 
 /// Removes noise and JPEG artifacts. By Kai Zhang et al.

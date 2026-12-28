@@ -13,6 +13,8 @@ use crate::models::{self, Model};
 const MODEL_SIZE: u32 = 1024; // the model only takes squares of this size
 /// The average of each color channel in the images the models were trained with.
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+/// How much each color channel varies in those images.
+const SPREAD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// Which model finds the subject of the image.
 ///
@@ -25,30 +27,28 @@ pub enum Method {
     /// The most precise, but heavier
     #[serde(rename = "BirefnetV2", alias = "Birefnet")]
     Birefnet,
-    /// Made for anime
-    Isnet,
-    /// The three vote; best result, but the slowest and the largest download
+    /// Good and fast, with cleaner edges
+    #[serde(alias = "Isnet")]
+    S3od,
+    /// The three vote, so one of them can be wrong; the slowest and the largest download
+    #[serde(rename = "Vote2", alias = "Vote")]
     Vote,
 }
 
 /// A model that separates the subject, and how to talk to it.
 struct Network {
     model: &'static Model,
-    /// The spread of the color channels the model expects in its input.
-    spread: [f32; 3],
     /// Turns what the model answers into opacities from 0 to 1.
     to_opacity: fn(&mut [f32]),
 }
 
 const BEN3: Network = Network {
     model: &models::BEN3,
-    spread: [0.229, 0.224, 0.225],
-    to_opacity: |values| values.iter_mut().for_each(|v| *v = v.clamp(0.0, 1.0)),
+    to_opacity: limit,
 };
 
 const BIREFNET: Network = Network {
     model: &models::BIREFNET,
-    spread: [0.229, 0.224, 0.225],
     to_opacity: |values| {
         // the answer is a score without limits; the sigmoid squeezes it
         values
@@ -58,19 +58,18 @@ const BIREFNET: Network = Network {
     },
 };
 
-const ISNET: Network = Network {
-    model: &models::ISNET,
-    spread: [1.0, 1.0, 1.0],
-    to_opacity: stretch,
+const S3OD: Network = Network {
+    model: &models::S3OD,
+    to_opacity: limit,
 };
 
 impl Method {
     fn networks(self) -> &'static [Network] {
         match self {
-            Method::Vote => &[BEN3, BIREFNET, ISNET],
+            Method::Vote => &[BEN3, BIREFNET, S3OD],
             Method::Ben3 => &[BEN3],
             Method::Birefnet => &[BIREFNET],
-            Method::Isnet => &[ISNET],
+            Method::S3od => &[S3OD],
         }
     }
 }
@@ -103,7 +102,7 @@ fn ask(engine: &mut Engine, images: &[RgbImage], network: &Network) -> Result<Ve
     let mut masks = Vec::with_capacity(images.len());
     for image in images {
         model.report(tr("Finding the subject"), masks.len(), images.len())?;
-        let mut output = model.run(&to_model_input(image, network.spread))?;
+        let mut output = model.run(&to_model_input(image))?;
         (network.to_opacity)(&mut output);
 
         let mask = GrayImage::from_fn(MODEL_SIZE, MODEL_SIZE, |x, y| {
@@ -114,6 +113,11 @@ fn ask(engine: &mut Engine, images: &[RgbImage], network: &Network) -> Result<Ve
     }
     model.report(tr("Finding the subject"), masks.len(), images.len())?;
     Ok(masks)
+}
+
+/// Brings the values that went a little past 0 or 1 back.
+fn limit(values: &mut [f32]) {
+    values.iter_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
 }
 
 /// Makes the smallest value 0 and the largest 1.
@@ -139,14 +143,14 @@ fn majority(masks: &[&GrayImage]) -> GrayImage {
 
 /// The pixels as the model wants them: first all the reds, then all the
 /// greens, then all the blues.
-fn to_model_input(image: &RgbImage, spread: [f32; 3]) -> Vec<f32> {
+fn to_model_input(image: &RgbImage) -> Vec<f32> {
     let square = imageops::resize(image, MODEL_SIZE, MODEL_SIZE, FilterType::Lanczos3);
     let brightest = square.iter().copied().max().unwrap_or(0).max(1) as f32;
 
     (0..3)
         .flat_map(|channel| {
             square.pixels().map(move |pixel| {
-                (pixel[channel] as f32 / brightest - MEAN[channel]) / spread[channel]
+                (pixel[channel] as f32 / brightest - MEAN[channel]) / SPREAD[channel]
             })
         })
         .collect()
@@ -160,18 +164,28 @@ mod tests {
     fn old_names_still_open() {
         let read = |name| serde_json::from_str::<Method>(name).unwrap();
         assert_eq!(read(r#""Birefnet""#), Method::Birefnet);
-        assert_eq!(read(r#""BirefnetV2""#), Method::Birefnet);
+        assert_eq!(read(r#""Isnet""#), Method::S3od);
+        assert_eq!(read(r#""Vote""#), Method::Vote);
+    }
+
+    #[test]
+    fn new_names_differ_from_the_replaced_models() {
+        let name = |method| serde_json::to_string(&method).unwrap();
+        assert_eq!(name(Method::Ben3), r#""Ben3""#); // the same model as always
+        assert_eq!(name(Method::Birefnet), r#""BirefnetV2""#);
+        assert_eq!(name(Method::S3od), r#""S3od""#);
+        assert_eq!(name(Method::Vote), r#""Vote2""#);
     }
 
     #[test]
     fn model_input_is_split_by_channel() {
         let red = RgbImage::from_pixel(10, 10, image::Rgb([255, 0, 0]));
-        let input = to_model_input(&red, [0.5, 0.25, 1.0]);
+        let input = to_model_input(&red);
         let side = (MODEL_SIZE * MODEL_SIZE) as usize;
 
         assert_eq!(input.len(), 3 * side);
-        assert_eq!(input[0], (1.0 - MEAN[0]) / 0.5);
-        assert_eq!(input[side], (0.0 - MEAN[1]) / 0.25);
+        assert_eq!(input[0], (1.0 - MEAN[0]) / SPREAD[0]);
+        assert_eq!(input[side], (0.0 - MEAN[1]) / SPREAD[1]);
     }
 
     #[test]

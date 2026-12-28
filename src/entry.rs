@@ -20,7 +20,7 @@ use crate::window::Choices;
 use crate::worker::{Memory, Opened};
 
 // In the order of the lists in ui/options.slint.
-const METHODS: [Method; 4] = [Method::Ben3, Method::Birefnet, Method::Isnet, Method::Vote];
+const METHODS: [Method; 4] = [Method::Ben3, Method::Birefnet, Method::S3od, Method::Vote];
 const TEXTURES: [Texture; 5] = [
     Texture::Plain,
     Texture::Paper,
@@ -339,7 +339,7 @@ mod tests {
         choices.line_color = Color::from_rgb_u8(1, 2, 3);
         sticker.apply(&choices);
 
-        assert_eq!(sticker.recipe.options.treatment.method, Some(Method::Isnet));
+        assert_eq!(sticker.recipe.options.treatment.method, Some(Method::S3od));
         assert_eq!(sticker.recipe.style.shadow, Shadow::Hard);
         assert_eq!(sticker.recipe.style.texture, Texture::Vinyl);
         assert!(sticker.recipe.options.timing.find_loop); // was not touched
