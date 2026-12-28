@@ -379,34 +379,29 @@ impl Maker {
     ) -> Result<Vec<FinishedSticker>> {
         let mut images = Vec::new();
         let mut films = Vec::new();
-        for Source { name, content } in sources {
+        for (position, Source { name, content }) in sources.into_iter().enumerate() {
             match content {
-                Content::Still(image) => images.push((name, image)),
-                Content::Animated(film) => films.push((name, film)),
+                Content::Still(image) => images.push(((position, name), image)),
+                Content::Animated(film) => films.push(((position, name), film)),
             }
         }
-        ensure!(
-            images.is_empty() || films.is_empty(),
-            tr("WhatsApp does not mix still and animated stickers in one pack; make two")
-        );
-        if films.is_empty() {
-            // all together in each model, which is faster
-            let (names, images): (Vec<_>, Vec<_>) = images.into_iter().unzip();
-            let cutouts = self.cut_images(images, options)?;
-            return names
-                .iter()
-                .zip(cutouts)
-                .map(|(name, cutout)| cutout.dress(style, None).with_context(|| failure(name)))
-                .collect();
+
+        let mut stickers = Vec::new();
+        // still images go through each model all together, which is faster
+        let (places, images): (Vec<_>, Vec<_>) = images.into_iter().unzip();
+        for ((position, name), cutout) in places.into_iter().zip(self.cut_images(images, options)?)
+        {
+            let sticker = cutout.dress(style, None);
+            stickers.push((position, sticker.with_context(|| failure(&name))?));
         }
-        films
-            .into_iter()
-            .map(|(name, film)| {
-                self.cut_film(film, options, None)
-                    .and_then(|cutout| cutout.dress(style, None))
-                    .with_context(|| failure(&name))
-            })
-            .collect()
+        for ((position, name), film) in films {
+            let sticker = self
+                .cut_film(film, options, None)
+                .and_then(|cutout| cutout.dress(style, None));
+            stickers.push((position, sticker.with_context(|| failure(&name))?));
+        }
+        stickers.sort_by_key(|(position, _)| *position);
+        Ok(stickers.into_iter().map(|(_, sticker)| sticker).collect())
     }
 
     /// The slow step, for a single source.

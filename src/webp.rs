@@ -73,6 +73,66 @@ pub fn encode_animation(frames: &[&RgbaImage], durations: &[u32], quality: f32) 
     encoder.finish(time)
 }
 
+/// Turns the file of a still image into an animation in which nothing moves: the
+/// same image twice. It is not compressed again, so it looks exactly the same.
+/// `duration` is the time of each frame, in milliseconds.
+pub fn animate_still(file: &[u8], duration: u32) -> Option<Vec<u8>> {
+    let mux = Mux::new()?;
+    let frame = WebPMuxFrameInfo {
+        bitstream: WebPData {
+            bytes: file.as_ptr(),
+            size: file.len(),
+        },
+        x_offset: 0,
+        y_offset: 0,
+        duration: i32::try_from(duration).ok()?,
+        id: WebPChunkId::WEBP_CHUNK_ANMF,
+        dispose_method: WebPMuxAnimDispose::WEBP_MUX_DISPOSE_NONE,
+        // replaces the previous frame; blending would darken a soft shadow
+        blend_method: WebPMuxAnimBlend::WEBP_MUX_NO_BLEND,
+        pad: [0],
+    };
+    let forever = WebPMuxAnimParams {
+        bgcolor: 0,
+        loop_count: 0,
+    };
+    let mut data = WebPData::default();
+    // SAFETY: `mux` is valid, and libwebp only reads the other arguments. It
+    // copies the frame, because `copy_data` is 1. When assembling works, `data`
+    // points to `size` bytes that are ours to free.
+    unsafe {
+        let copy_data = 1;
+        for _ in 0..2 {
+            done(WebPMuxPushFrame(mux.0.as_ptr(), &frame, copy_data))?;
+        }
+        done(WebPMuxSetAnimationParams(mux.0.as_ptr(), &forever))?;
+        done(WebPMuxAssemble(mux.0.as_ptr(), &mut data))?;
+        let animation = std::slice::from_raw_parts(data.bytes, data.size).to_vec();
+        WebPDataClear(&mut data);
+        Some(animation)
+    }
+}
+
+fn done(result: WebPMuxError) -> Option<()> {
+    (result == WebPMuxError::WEBP_MUX_OK).then_some(())
+}
+
+/// What puts the parts of a WebP file together, also freed automatically.
+struct Mux(NonNull<WebPMux>);
+
+impl Mux {
+    fn new() -> Option<Self> {
+        NonNull::new(WebPMuxNew()).map(Self)
+    }
+}
+
+impl Drop for Mux {
+    fn drop(&mut self) {
+        // SAFETY: it is valid, and nobody can use it after this.
+        unsafe { WebPMuxDelete(self.0.as_ptr()) }
+    }
+}
+
 /// The encoder of libwebp, freed when this goes out of scope, even when an
 /// error interrupts the work.
 struct AnimationEncoder(NonNull<WebPAnimEncoder>);
@@ -211,6 +271,30 @@ mod tests {
             .collect();
         assert_eq!(times, [120, 300]);
         assert!(frames[1].buffer().get_pixel(30, 30)[0] > 200);
+    }
+
+    #[test]
+    fn a_still_image_becomes_an_animation_that_looks_the_same() {
+        use image::AnimationDecoder;
+        use image::codecs::webp::WebPDecoder;
+
+        // half transparent on one side, as a soft shadow
+        let image = RgbaImage::from_fn(64, 64, |x, _| {
+            Rgba([200, 40, 90, if x < 32 { 120 } else { 255 }])
+        });
+        let still = encode(&image, 90.0).unwrap();
+        let before = image::load_from_memory(&still).unwrap().into_rgba8();
+
+        let animation = animate_still(&still, 1000).unwrap();
+        let decoder = WebPDecoder::new(std::io::Cursor::new(&animation)).unwrap();
+        assert!(decoder.has_animation());
+        let frames = decoder.into_frames().collect_frames().unwrap();
+        assert_eq!(frames.len(), 2);
+        for frame in &frames {
+            assert_eq!(frame.delay().numer_denom_ms(), (1000, 1));
+            assert_eq!(frame.buffer(), &before);
+        }
+        assert!(animate_still(b"not an image", 1000).is_none());
     }
 
     #[test]

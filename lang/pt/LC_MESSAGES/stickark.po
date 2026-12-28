@@ -369,8 +369,8 @@ msgstr "nenhum sticker está selecionado"
 msgid "the sticker is not ready yet"
 msgstr "o sticker ainda não está pronto"
 
-msgid "WhatsApp does not mix still and animated stickers in one pack; make two"
-msgstr "o WhatsApp não mistura parados e animados no mesmo pacote; faça dois"
+msgid "could not put a still sticker in an animated pack"
+msgstr "não foi possível colocar um sticker parado em um pacote animado"
 
 msgid "it does not fit in 500 KB; choose a shorter part"
 msgstr "não coube em 500 KB; escolha um trecho mais curto"

@@ -2,7 +2,11 @@
 //! phone can add to WhatsApp.
 //!
 //! It is a ZIP file with the title, the author, an icon and the stickers.
+//!
+//! In WhatsApp, either all the stickers of a pack are animated or none is. To
+//! mix them, the still ones become animations in which nothing moves.
 
+use std::borrow::Cow;
 use std::io::{Cursor, Seek, Write};
 use std::ops::RangeInclusive;
 
@@ -15,7 +19,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::cache::{Cached, Parts};
 use crate::language::{tr, tr_with};
-use crate::webp::encode_within;
+use crate::webp::{animate_still, encode_within};
 
 /// WhatsApp only accepts packs with this many stickers.
 const PACK_SIZE: RangeInclusive<usize> = 3..=30;
@@ -23,6 +27,9 @@ const PACK_SIZE: RangeInclusive<usize> = 3..=30;
 const MAX_STICKER_BYTES: usize = 100_000;
 const MAX_ICON_BYTES: usize = 50_000;
 const ICON_SIZE: u32 = 96;
+/// The time of each frame when a still sticker becomes animated, in
+/// milliseconds.
+const STILL_FRAME: u32 = 1000;
 
 /// What appears on the phone about a pack.
 pub struct PackInfo {
@@ -114,6 +121,17 @@ impl FinishedSticker {
             animation: None,
         })
     }
+
+    /// The file for a pack of animated stickers. `Cow` is a borrow when there is
+    /// nothing to change, and a new value when there is.
+    fn animated_file(&self) -> Result<Cow<'_, [u8]>> {
+        if self.animation.is_some() {
+            return Ok(Cow::Borrowed(&self.file));
+        }
+        let file = animate_still(&self.file, STILL_FRAME)
+            .context(tr("could not put a still sticker in an animated pack"))?;
+        Ok(Cow::Owned(file))
+    }
 }
 
 /// Writes the pack. The first sticker becomes its icon.
@@ -124,6 +142,7 @@ pub fn write_pack(
 ) -> Result<()> {
     let first = stickers.first().context(tr("the pack is empty"))?;
     let icon = encode_icon(&first.image)?;
+    let animated = stickers.iter().any(|sticker| sticker.animation.is_some());
 
     let mut zip = ZipWriter::new(destination);
     let mut add = |name: &str, content: &[u8]| -> Result<()> {
@@ -135,7 +154,12 @@ pub fn write_pack(
     add("author.txt", info.author.as_bytes())?;
     add("cover.png", &icon)?;
     for (number, sticker) in (1..).zip(stickers) {
-        add(&format!("{number:02}.webp"), &sticker.file)?;
+        let file = if animated {
+            sticker.animated_file()?
+        } else {
+            Cow::Borrowed(&sticker.file[..])
+        };
+        add(&format!("{number:02}.webp"), &file)?;
     }
     zip.finish()?;
     Ok(())
@@ -157,7 +181,9 @@ mod tests {
     use std::io::Read;
 
     use super::*;
+    use crate::webp::encode_animation;
     use image::Rgba;
+    use image::codecs::webp::WebPDecoder;
     use zip::ZipArchive;
 
     #[test]
@@ -202,6 +228,40 @@ mod tests {
             .unwrap();
         let icon = image::load_from_memory(&icon).unwrap();
         assert_eq!((icon.width(), icon.height()), (96, 96));
+    }
+
+    #[test]
+    fn still_stickers_only_change_beside_an_animated_one() {
+        let image = |red| RgbaImage::from_pixel(512, 512, Rgba([red, 60, 60, 255]));
+        let still = FinishedSticker::still(image(10)).unwrap();
+        let animated = FinishedSticker {
+            file: encode_animation(&[&image(10), &image(200)], &[100, 100], 80.0).unwrap(),
+            image: image(10),
+            animation: Some(AnimationInfo {
+                start: 0,
+                end: 200,
+                rate: 10.0,
+                quality: 80,
+            }),
+        };
+        let first_file = |stickers: &[&FinishedSticker]| {
+            let mut file = Cursor::new(Vec::new());
+            let info = PackInfo::new("Oguri", "Ark", 3).unwrap();
+            write_pack(&mut file, &info, stickers).unwrap();
+            let mut content = Vec::new();
+            let mut zip = ZipArchive::new(file).unwrap();
+            let mut sticker = zip.by_name("01.webp").unwrap();
+            sticker.read_to_end(&mut content).unwrap();
+            content
+        };
+        let moves = |file: &[u8]| {
+            let decoder = WebPDecoder::new(Cursor::new(file)).unwrap();
+            decoder.has_animation()
+        };
+
+        assert_eq!(first_file(&[&still, &still, &still]), still.file);
+        assert!(moves(&first_file(&[&still, &animated, &still])));
+        assert_eq!(first_file(&[&animated, &still, &still]), animated.file);
     }
 
     #[test]
