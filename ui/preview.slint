@@ -1,0 +1,90 @@
+import { Button, Palette } from "std-widgets.slint";
+
+enum Backdrop { light, dark, checkers }
+
+/// The sticker over the backgrounds it will meet in WhatsApp.
+export component Preview inherits VerticalLayout {
+    in property <image> picture;
+    in property <string> message;
+    property <Backdrop> backdrop: light;
+    property <bool> chat-size;
+
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Button {
+            text: @tr("Light");
+            primary: root.backdrop == Backdrop.light;
+            clicked => { root.backdrop = Backdrop.light; }
+        }
+
+        Button {
+            text: @tr("Dark");
+            primary: root.backdrop == Backdrop.dark;
+            clicked => { root.backdrop = Backdrop.dark; }
+        }
+
+        Button {
+            text: @tr("Checkers");
+            primary: root.backdrop == Backdrop.checkers;
+            clicked => { root.backdrop = Backdrop.checkers; }
+        }
+
+        Rectangle { }
+
+        Button {
+            text: @tr("Chat size");
+            checkable: true;
+            checked <=> root.chat-size;
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        min-width: 360px;
+        min-height: 280px;
+        preferred-width: 540px;
+        preferred-height: 540px;
+        border-radius: 8px;
+        clip: true;
+        background: root.backdrop == Backdrop.dark ? #111b21 : #efe8de;
+
+        if root.backdrop == Backdrop.checkers: Image {
+            width: 100%;
+            height: 100%;
+            source: @image-url("checkers.svg");
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+        }
+
+        Image {
+            property <length> side: root.chat-size ? 180px
+                : min(512px, parent.width - 24px, parent.height - 24px);
+
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: self.side;
+            height: self.side;
+            source: root.picture;
+            image-fit: contain;
+            opacity: root.message == "" ? 1 : 0.45;
+        }
+
+        if root.message != "": Rectangle {
+            width: min(label.preferred-width + 32px, parent.width - 48px);
+            height: label.preferred-height + 24px;
+            border-radius: 8px;
+            background: Palette.background;
+
+            label := Text {
+                width: parent.width - 32px;
+                text: root.message;
+                color: Palette.foreground;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

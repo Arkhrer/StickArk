@@ -1,4 +1,11 @@
+use slint_build::CompilerConfiguration;
+
 fn main() {
+    let config = CompilerConfiguration::new()
+        .with_style("fluent".to_string()) // the same look on every system
+        .with_edition((1, 19));
+    slint_build::compile_with_config("ui/main.slint", config).expect("the interface has an error");
+
     // look for libwebgpu_dawn.so beside the program, wherever it is installed
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN");

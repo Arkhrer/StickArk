@@ -5,7 +5,7 @@ use image::{Rgba, Rgba32FImage, RgbaImage};
 
 /// Everything is drawn at twice the final size, so that shrinking smooths the edges.
 pub const DRAWING_SCALE: u32 = 2;
-const STICKER_SIZE: u32 = 512;
+pub const STICKER_SIZE: u32 = 512;
 const CANVAS_SIZE: u32 = STICKER_SIZE * DRAWING_SCALE;
 const MIN_ALPHA: u8 = 8; // anything fainter counts as empty
 

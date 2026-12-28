@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use image::RgbaImage;
+use image::{RgbaImage, imageops};
 use rayon::prelude::*;
 
 use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
@@ -16,7 +16,7 @@ use crate::pack::{AnimationInfo, FinishedSticker};
 use crate::picture::{
     FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, improve_cutouts, is_cutout,
 };
-use crate::prepare::{content_bounds, join_bounds};
+use crate::prepare::{STICKER_SIZE, content_bounds, join_bounds};
 use crate::steady::steady;
 use crate::sticker::{Style, draw};
 use crate::timing::{Shot, cut, find_loop, resample};
@@ -72,6 +72,20 @@ impl Source {
 
     pub fn is_animated(&self) -> bool {
         matches!(self.content, Content::Animated(_))
+    }
+
+    /// The image, or the first frame, not larger than a sticker.
+    pub fn preview(&self) -> RgbaImage {
+        let image = match &self.content {
+            Content::Still(image) => image,
+            Content::Animated(film) => &film.frames[0].image,
+        };
+        let longest = image.width().max(image.height());
+        if longest <= STICKER_SIZE {
+            return image.clone();
+        }
+        let resize = |side: u32| (side * STICKER_SIZE / longest).max(1);
+        imageops::thumbnail(image, resize(image.width()), resize(image.height()))
     }
 }
 

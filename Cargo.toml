@@ -11,9 +11,14 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 libwebp-sys = "0.14.5"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls", "api-24", "webgpu"] }
 rayon = "1.12.0"
+rfd = "0.18.0"
 sha2 = "0.11.3"
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 ureq = { version = "3.6.1", features = ["platform-verifier"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
 
 # Without this, image processing takes seconds while developing.
 [profile.dev]
