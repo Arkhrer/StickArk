@@ -3,15 +3,17 @@
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
-use image::{GrayImage, ImageFormat, Luma, RgbaImage, imageops};
+use image::{DynamicImage, GrayImage, ImageFormat, Luma, RgbImage, RgbaImage, imageops};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{self, Cache, Cached, Parts};
 use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
+use crate::correction::{Canvas, Correction};
 use crate::engine::{Engine, Processor, Report};
 use crate::film::Film;
 use crate::fit::encode_to_fit;
@@ -74,6 +76,8 @@ pub struct Recipe {
     pub image: String,
     pub options: Options,
     pub style: Style,
+    /// What the person fixed by hand, in still images.
+    pub correction: Option<Arc<Correction>>,
 }
 
 impl Recipe {
@@ -86,7 +90,12 @@ impl Recipe {
     }
 
     pub fn sticker_key(&self) -> String {
-        cache::key(&(&self.image, &self.options, &self.style))
+        match &self.correction {
+            None => cache::key(&(&self.image, &self.options, &self.style)),
+            Some(correction) => {
+                cache::key(&(&self.image, &self.options, &self.style, correction.id()))
+            }
+        }
     }
 }
 
@@ -157,6 +166,9 @@ impl Content {
 pub struct Cutout {
     frames: Vec<RgbaImage>,
     movement: Option<Movement>, // `None` in still images
+    /// In still images, the colors with the background, from where a correction
+    /// brings back what the model removed.
+    original: Option<RgbImage>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -169,9 +181,29 @@ struct Movement {
 }
 
 impl Cutout {
+    fn still(image: RgbaImage, had_background: bool, options: &Options) -> Self {
+        Self {
+            original: Some(DynamicImage::from(image.clone()).into_rgb8()),
+            frames: vec![finish_image(image, had_background, options)],
+            movement: None,
+        }
+    }
+
+    /// Where the person can correct it, if it is a still image.
+    pub fn canvas(&self) -> Option<Canvas> {
+        Some(Canvas::new(&self.frames[0], self.original.as_ref()?))
+    }
+
     /// Draws the effects and encodes the sticker.
-    pub fn dress(&self, style: &Style) -> Result<FinishedSticker> {
-        let mut stickers = draw_all(&self.frames, style)?;
+    pub fn dress(&self, style: &Style, correction: Option<&Correction>) -> Result<FinishedSticker> {
+        let corrected = match (correction, &self.original) {
+            (Some(correction), Some(original)) => {
+                Some([correction.apply(&self.frames[0], original)])
+            }
+            _ => None,
+        };
+        let frames = corrected.as_ref().map_or(&self.frames[..], |frame| frame);
+        let mut stickers = draw_all(frames, style)?;
         let Some(movement) = &self.movement else {
             return FinishedSticker::still(stickers.remove(0));
         };
@@ -192,6 +224,7 @@ impl Cutout {
 }
 
 const MOVEMENT: &str = "movement.json";
+const ORIGINAL: &str = "original.webp";
 
 impl Cached for Cutout {
     fn to_parts(&self) -> Result<Parts> {
@@ -202,19 +235,35 @@ impl Cached for Cutout {
             .map(|(index, frame)| Ok((frame_name(index), encode_png(frame)?)))
             .collect::<Result<_>>()?;
         parts.insert(MOVEMENT.to_string(), serde_json::to_vec(&self.movement)?);
+        if let Some(original) = &self.original {
+            let original = DynamicImage::from(original.clone()).into_rgba8();
+            let file = webp::encode(&original, COLORS_QUALITY).context("libwebp refused it")?;
+            parts.insert(ORIGINAL.to_string(), file);
+        }
         Ok(parts)
     }
 
-    fn from_parts(parts: Parts) -> Result<Self> {
-        let movement = serde_json::from_slice(parts.get(MOVEMENT).context("incomplete")?)?;
-        let frames = (0..parts.len() - 1)
+    fn from_parts(mut parts: Parts) -> Result<Self> {
+        let movement = parts.remove(MOVEMENT).context("incomplete")?;
+        let movement: Option<Movement> = serde_json::from_slice(&movement)?;
+        let original = match parts.remove(ORIGINAL) {
+            Some(file) => Some(image::load_from_memory(&file)?.into_rgb8()),
+            None => None,
+        };
+        // the first versions did not keep the original
+        ensure!(movement.is_some() || original.is_some(), "incomplete");
+        let frames = (0..parts.len())
             .into_par_iter()
             .map(|index| {
                 let file = parts.get(&frame_name(index)).context("incomplete")?;
                 Ok(image::load_from_memory(file)?.into_rgba8())
             })
             .collect::<Result<_>>()?;
-        Ok(Self { frames, movement })
+        Ok(Self {
+            frames,
+            movement,
+            original,
+        })
     }
 }
 
@@ -324,14 +373,14 @@ impl Maker {
             return names
                 .iter()
                 .zip(cutouts)
-                .map(|(name, cutout)| cutout.dress(style).with_context(|| failure(name)))
+                .map(|(name, cutout)| cutout.dress(style, None).with_context(|| failure(name)))
                 .collect();
         }
         films
             .into_iter()
             .map(|(name, film)| {
                 self.cut_film(film, options, None)
-                    .and_then(|cutout| cutout.dress(style))
+                    .and_then(|cutout| cutout.dress(style, None))
                     .with_context(|| failure(&name))
             })
             .collect()
@@ -351,10 +400,7 @@ impl Maker {
                 } else {
                     image
                 };
-                Ok(Cutout {
-                    frames: vec![finish_image(image, had_background, options)],
-                    movement: None,
-                })
+                Ok(Cutout::still(image, had_background, options))
             }
         }
     }
@@ -376,10 +422,7 @@ impl Maker {
         Ok(images
             .into_par_iter()
             .zip(had_background)
-            .map(|(image, had_background)| Cutout {
-                frames: vec![finish_image(image, had_background, options)],
-                movement: None,
-            })
+            .map(|(image, had_background)| Cutout::still(image, had_background, options))
             .collect())
     }
 
@@ -466,6 +509,7 @@ impl Maker {
                 start,
                 end,
             }),
+            original: None,
         })
     }
 
@@ -611,8 +655,9 @@ mod tests {
         let cutout = Cutout {
             frames: vec![RgbaImage::new(10, 10)],
             movement: None,
+            original: None,
         };
-        assert!(cutout.dress(&Style::default()).is_err());
+        assert!(cutout.dress(&Style::default(), None).is_err());
     }
 
     #[test]
@@ -648,6 +693,7 @@ mod tests {
                 start: 100,
                 end: 200,
             }),
+            original: None,
         };
         let copy = Cutout::from_parts(cutout.to_parts().unwrap()).unwrap();
 
@@ -673,6 +719,7 @@ mod tests {
             image: "abc".to_string(),
             options: Options::default(),
             style: Style::default(),
+            correction: None,
         };
         let mut other = recipe.clone();
         other.style.outline = 20;

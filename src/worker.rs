@@ -40,6 +40,7 @@ enum QuickTask {
     Recall {
         id: i32,
         recipe: Recipe,
+        cutout_only: bool,
     },
     Unroll {
         id: i32,
@@ -138,8 +139,12 @@ impl Workers {
     }
 
     /// Looks for the sticker, or at least its cutout, in the cache.
-    pub fn recall(&self, id: i32, recipe: Recipe) {
-        let _ = self.quick.send(QuickTask::Recall { id, recipe });
+    pub fn recall(&self, id: i32, recipe: Recipe, cutout_only: bool) {
+        let _ = self.quick.send(QuickTask::Recall {
+            id,
+            recipe,
+            cutout_only,
+        });
     }
 
     /// Reads the frames of an animation, to show them in the timeline.
@@ -199,8 +204,13 @@ fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
             QuickTask::Open { file, keep_in } => {
                 News::Opened(attempt(|| open(file, keep_in.as_deref())))
             }
-            QuickTask::Recall { id, recipe } => {
-                let memory = cache.as_ref().map(|cache| recall(cache, &recipe));
+            QuickTask::Recall {
+                id,
+                recipe,
+                cutout_only,
+            } => {
+                let memory = cache.as_ref();
+                let memory = memory.map(|cache| recall(cache, &recipe, cutout_only));
                 News::Recalled(id, recipe, memory.unwrap_or(Memory::Nothing))
             }
             QuickTask::Unroll { id, file } => News::Unrolled(id, attempt(|| Strip::open(&file))),
@@ -211,7 +221,7 @@ fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
                 name,
             } => News::Extracted(name, attempt(|| extract(&file, moment, &folder))),
             QuickTask::Dress { id, cutout, recipe } => {
-                let sticker = attempt(|| cutout.dress(&recipe.style));
+                let sticker = attempt(|| cutout.dress(&recipe.style, recipe.correction.as_deref()));
                 if let (Some(cache), Ok(sticker)) = (&cache, &sticker) {
                     cache.store(&recipe.sticker_key(), sticker);
                 }
@@ -226,8 +236,8 @@ fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
     }
 }
 
-fn recall(cache: &Cache, recipe: &Recipe) -> Memory {
-    if let Some(sticker) = cache.load(&recipe.sticker_key()) {
+fn recall(cache: &Cache, recipe: &Recipe, cutout_only: bool) -> Memory {
+    if !cutout_only && let Some(sticker) = cache.load(&recipe.sticker_key()) {
         return Memory::Sticker(sticker);
     }
     match cache.load(&recipe.cutout_key()) {
@@ -289,6 +299,7 @@ mod tests {
             image: "missing".to_string(),
             options: Options::default(),
             style: Style::default(),
+            correction: None,
         };
         workers.cut_out(7, "missing.png".into(), recipe);
 

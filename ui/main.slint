@@ -1,8 +1,9 @@
-import { VerticalBox } from "std-widgets.slint";
+import { Button, VerticalBox } from "std-widgets.slint";
 import { Item, Status, StickerList } from "list.slint";
 import { Choices, OptionsPanel } from "options.slint";
 import { Preview } from "preview.slint";
 import { SavingBar } from "saving.slint";
+import { Brush, Editor, Spot } from "editor.slint";
 import { Timeline } from "timeline.slint";
 
 export component MainWindow inherits Window {
@@ -12,6 +13,7 @@ export component MainWindow inherits Window {
     in property <int> animated-count;
     in property <bool> animated-tab;
     in property <image> picture;
+    in property <image> thumbnail; // the same picture, but small
     in property <bool> playing; // whether the picture is moving
     in property <string> message;
     in property <string> details;
@@ -27,6 +29,12 @@ export component MainWindow inherits Window {
     in property <[float]> film-marks;
     in property <float> position: -1;
     in property <bool> paused;
+    // correcting a cutout by hand
+    in property <bool> editing;
+    in property <image> canvas; // empty while it is not ready
+    in property <string> stroke;
+    in property <bool> can-undo;
+    in property <bool> corrected;
     in-out property <string> pack-title;
     in-out property <string> author;
     in property <string> notice; // about the whole pack
@@ -53,6 +61,12 @@ export component MainWindow inherits Window {
     callback use-whole-film();
     callback pause(bool);
     callback extract-frame();
+    callback edit(bool);
+    callback stroke-started(Brush);
+    callback stroke-moved(Spot);
+    callback stroke-ended();
+    callback undo-correction();
+    callback clear-corrections();
     callback pack-edited();
     callback save-sticker();
     callback save-pack();
@@ -100,7 +114,7 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                     spacing: 8px;
 
-                    Preview {
+                    if !root.editing: Preview {
                         vertical-stretch: 1;
                         picture: root.picture;
                         playing: root.playing;
@@ -108,6 +122,32 @@ export component MainWindow inherits Window {
                         message: root.message != "" ? root.message
                             : root.selected < 0 ? @tr("Use “Add images” to start")
                             : "";
+                    }
+
+                    if root.editing: Editor {
+                        vertical-stretch: 1;
+                        picture: root.canvas;
+                        sticker: root.thumbnail;
+                        message: root.message;
+                        stroke: root.stroke;
+                        can-undo: root.can-undo;
+                        corrected: root.corrected;
+                        started(brush) => { root.stroke-started(brush); }
+                        moved(spot) => { root.stroke-moved(spot); }
+                        ended => { root.stroke-ended(); }
+                        undo => { root.undo-correction(); }
+                        clear => { root.clear-corrections(); }
+                        done => { root.edit(false); }
+                    }
+
+                    if !root.animated-tab && root.selected >= 0 && !root.editing: HorizontalLayout {
+                        alignment: start;
+
+                        Button {
+                            text: root.corrected ? @tr("Correct the cutout by hand (corrected)")
+                                : @tr("Correct the cutout by hand");
+                            clicked => { root.edit(true); }
+                        }
                     }
 
                     if root.animated-tab && root.selected >= 0: Timeline {

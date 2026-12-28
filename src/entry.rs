@@ -8,6 +8,7 @@ use image::{ImageFormat, RgbaImage, imageops};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::background::Method;
+use crate::correction::Correction;
 use crate::maker::{Cutout, Options, Recipe, Timing};
 use crate::pack::FinishedSticker;
 use crate::picture::Treatment;
@@ -20,6 +21,8 @@ const METHODS: [Method; 4] = [Method::Ben3, Method::Birefnet, Method::Isnet, Met
 const THUMBNAIL_SIZE: u32 = 128;
 /// Longer animations start with their best loop, in milliseconds.
 const SHORT_ANIMATION: u32 = 3000;
+/// How many corrections can be undone.
+const MOST_UNDONE: usize = 40;
 
 /// A sticker in the window, from the image it came from to the finished file.
 pub struct Sticker {
@@ -32,13 +35,17 @@ pub struct Sticker {
     pub thumbnail: Image,
     pub has_background: bool,
     pub recipe: Recipe,
+    /// What the correction was before each change.
+    history: Vec<Option<Arc<Correction>>>,
+    /// Whether the person is correcting it now, which takes the cutout.
+    pub editing: bool,
     /// Whether the cache was already searched and had nothing.
     pub searched: bool,
     /// Made with the current options. It may be missing even when the sticker is
     /// ready, to save memory.
     pub cutout: Option<Arc<Cutout>>,
-    /// The style may already be another one; see `ready`.
-    pub finished: Option<(Style, FinishedSticker)>,
+    /// The recipe may already be another one; see `ready`.
+    pub finished: Option<(Recipe, FinishedSticker)>,
     /// How many times it was finished.
     pub version: u32,
     pub problem: Option<String>,
@@ -60,7 +67,10 @@ impl Sticker {
                 image: opened.image,
                 options,
                 style: Style::default(),
+                correction: None,
             },
+            history: Vec::new(),
+            editing: false,
             searched: false,
             cutout: None,
             finished: None,
@@ -120,37 +130,74 @@ impl Sticker {
     pub fn set_style(&mut self, style: Style) {
         if style != self.recipe.style {
             self.recipe.style = style;
-            self.searched = false;
-            if self.cutout.is_some() {
-                self.problem = None; // it may work with the new style
-            }
+            self.effects_changed();
         }
     }
 
-    /// Whether there is nothing to show, not even a cutout to start from.
-    fn is_empty(&self) -> bool {
-        self.cutout.is_none() && self.ready().is_none() && self.problem.is_none()
+    pub fn correct(&mut self, correction: Option<Arc<Correction>>) {
+        if correction != self.recipe.correction {
+            let before = std::mem::replace(&mut self.recipe.correction, correction);
+            self.history.push(before);
+            if self.history.len() > MOST_UNDONE {
+                self.history.remove(0);
+            }
+            self.effects_changed();
+        }
+    }
+
+    pub fn undo_correction(&mut self) {
+        if let Some(before) = self.history.pop() {
+            self.recipe.correction = before;
+            self.effects_changed();
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    fn effects_changed(&mut self) {
+        self.searched = false;
+        if self.cutout.is_some() {
+            self.problem = None; // it may work now
+        }
+    }
+
+    pub fn set_editing(&mut self, editing: bool) {
+        if editing != self.editing {
+            self.editing = editing;
+            self.searched = false;
+        }
+    }
+
+    /// Whether the next step starts with a cutout that is not here.
+    fn misses_cutout(&self) -> bool {
+        let needed = self.ready().is_none() || self.editing;
+        needed && self.cutout.is_none() && self.problem.is_none()
     }
 
     pub fn needs_cutout(&self) -> bool {
-        self.is_empty() && self.searched
+        self.misses_cutout() && self.searched
     }
 
     /// Whether it needs the effects, or a look at the cache.
     pub fn needs_quick_task(&self) -> bool {
-        self.ready().is_none() && self.problem.is_none() && !self.needs_cutout()
+        if self.cutout.is_none() {
+            return self.misses_cutout() && !self.searched;
+        }
+        self.ready().is_none() && self.problem.is_none()
     }
 
     /// The finished sticker, unless something changed since then.
     pub fn ready(&self) -> Option<&FinishedSticker> {
-        let (style, sticker) = self.finished.as_ref()?;
-        (*style == self.recipe.style).then_some(sticker)
+        let (recipe, sticker) = self.finished.as_ref()?;
+        (*recipe == self.recipe).then_some(sticker)
     }
 
     pub fn receive_memory(&mut self, memory: Memory) {
         match memory {
             Memory::Sticker(sticker) => {
-                self.receive_sticker(self.recipe.style.clone(), Ok(sticker));
+                self.receive_sticker(self.recipe.clone(), Ok(sticker));
             }
             Memory::Cutout(cutout) => self.cutout = Some(cutout),
             Memory::Nothing => self.searched = true,
@@ -172,7 +219,7 @@ impl Sticker {
         }
     }
 
-    pub fn receive_sticker(&mut self, style: Style, sticker: Result<FinishedSticker>) {
+    pub fn receive_sticker(&mut self, recipe: Recipe, sticker: Result<FinishedSticker>) {
         match sticker {
             Ok(sticker) => {
                 self.thumbnail = thumbnail(&sticker.image);
@@ -183,7 +230,7 @@ impl Sticker {
                     Err(_) => to_slint(&sticker.image),
                 };
                 self.version += 1;
-                self.finished = Some((style, sticker));
+                self.finished = Some((recipe, sticker));
             }
             Err(error) => self.problem = Some(format!("{error:#}")),
         }
@@ -234,9 +281,10 @@ pub fn to_slint(image: &RgbaImage) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{GrayImage, Luma};
+    use std::io::Cursor;
 
-    #[test]
-    fn choices_survive_the_round_trip() {
+    fn sticker() -> Sticker {
         let opened = Opened {
             image: "abc".to_string(),
             preview: RgbaImage::new(10, 10),
@@ -244,7 +292,12 @@ mod tests {
             length: 5000,
             has_background: true,
         };
-        let mut sticker = Sticker::new(1, "cat".to_string(), opened);
+        Sticker::new(1, "cat".to_string(), opened)
+    }
+
+    #[test]
+    fn choices_survive_the_round_trip() {
+        let mut sticker = sticker();
         let mut choices = to_choices(&sticker.recipe.options, &sticker.recipe.style, true);
         choices.method = 2;
         choices.outline = 20.0;
@@ -260,19 +313,49 @@ mod tests {
 
     #[test]
     fn copied_options_leave_the_timing_alone() {
-        let opened = Opened {
-            image: "abc".to_string(),
-            preview: RgbaImage::new(10, 10),
-            file: "cat.gif".into(),
-            length: 5000,
-            has_background: true,
-        };
-        let mut sticker = Sticker::new(1, "cat".to_string(), opened);
+        let mut sticker = sticker();
         let mut other = Options::default();
         other.treatment.reduce_noise = true;
         sticker.copy_options(&other);
 
         assert!(sticker.recipe.options.treatment.reduce_noise);
         assert!(sticker.recipe.options.timing.find_loop);
+    }
+
+    #[test]
+    fn corrections_can_be_undone() {
+        let correction = |color| {
+            let image = GrayImage::from_pixel(1024, 10, Luma([color]));
+            let mut file = Cursor::new(Vec::new());
+            image.write_to(&mut file, ImageFormat::Png).unwrap();
+            Some(Arc::new(Correction::from_png(file.get_ref()).unwrap()))
+        };
+        let mut sticker = sticker();
+        sticker.correct(correction(255));
+        sticker.correct(correction(0));
+        sticker.correct(correction(0)); // changes nothing
+
+        sticker.undo_correction();
+        assert_eq!(sticker.recipe.correction, correction(255));
+        sticker.undo_correction();
+        assert_eq!(sticker.recipe.correction, None);
+        assert!(!sticker.can_undo());
+    }
+
+    #[test]
+    fn correcting_asks_for_the_cutout() {
+        let mut sticker = sticker();
+        let finished = FinishedSticker {
+            file: Vec::new(),
+            image: RgbaImage::new(10, 10),
+            animation: None,
+        };
+        sticker.receive_sticker(sticker.recipe.clone(), Ok(finished));
+        assert!(!sticker.needs_quick_task());
+
+        sticker.set_editing(true);
+        assert!(sticker.needs_quick_task()); // first, it looks in the cache
+        sticker.receive_memory(Memory::Nothing);
+        assert!(!sticker.needs_quick_task() && sticker.needs_cutout());
     }
 }

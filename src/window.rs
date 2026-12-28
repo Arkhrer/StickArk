@@ -15,11 +15,12 @@ use anyhow::{Context, Result, ensure};
 use rfd::AsyncFileDialog;
 use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 
+use crate::correction::{Canvas, Correction, Stroke};
 use crate::entry::{Sticker, name_of, to_choices, to_slint};
-use crate::maker::{Options, Timing};
+use crate::maker::{Cutout, Options, Timing};
 use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::player::{PartPlayer, Player, StickerPlayer};
-use crate::session::{SavedSticker, Session, Storage};
+use crate::session::{SavedSticker, Session, Storage, correction_name, keep_correction};
 use crate::sticker::Style;
 use crate::strip::Strip;
 use crate::timing::Side;
@@ -69,7 +70,14 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_use_loop(action(App::use_loop));
     window.on_use_whole_film(action(App::use_whole_film));
 
+    window.on_stroke_ended(action(App::end_stroke));
+    window.on_undo_correction(action(App::undo_correction));
+    window.on_clear_corrections(action(App::clear_corrections));
+
     window.on_select(with(&app, App::select));
+    window.on_edit(with(&app, App::edit));
+    window.on_stroke_started(with(&app, App::start_stroke));
+    window.on_stroke_moved(with(&app, App::move_stroke));
     window.on_part_start_moved(with(&app, |app, time| app.move_side(Side::Start, time)));
     window.on_part_end_moved(with(&app, |app, time| app.move_side(Side::End, time)));
     window.on_part_moved(with(&app, App::move_part));
@@ -185,6 +193,15 @@ struct Drag {
     now: (u32, u32),
 }
 
+/// What the person paints on to correct a cutout.
+struct Easel {
+    canvas: Canvas,
+    /// Where the canvas came from.
+    cutout: Arc<Cutout>,
+    /// The correction on the screen.
+    correction: Option<Arc<Correction>>,
+}
+
 /// Everything the window knows.
 struct App {
     window: slint::Weak<MainWindow>,
@@ -202,6 +219,10 @@ struct App {
     timer: Timer,
     unrolled: Option<Unrolled>,
     drag: Option<Drag>,
+    editing: bool,
+    easel: Option<Easel>,
+    /// What is being painted, before the button is released.
+    stroke: Option<Stroke>,
 
     workers: Workers,
     news: Receiver<News>,
@@ -251,6 +272,9 @@ impl App {
             paused: false,
             unrolled: None,
             drag: None,
+            editing: false,
+            easel: None,
+            stroke: None,
             timer: Timer::default(),
             workers,
             news,
@@ -310,6 +334,7 @@ impl App {
             name: sticker.name.clone(),
             options: sticker.recipe.options.clone(),
             style: sticker.recipe.style.clone(),
+            correction: sticker.recipe.correction.as_deref().map(correction_name),
         });
         let pending = self.opening.iter().chain(&self.to_open);
         let pending = pending.filter_map(|pending| match &pending.image {
@@ -331,7 +356,12 @@ impl App {
         if session == self.last_saved {
             return;
         }
-        match storage.save(&session) {
+        let images = storage.images();
+        let corrections = self.stickers.iter();
+        let kept = corrections
+            .filter_map(|sticker| sticker.recipe.correction.as_deref())
+            .try_for_each(|correction| keep_correction(&images, correction));
+        match kept.and_then(|()| storage.save(&session)) {
             Ok(()) => self.last_saved = session,
             Err(error) => self.notice = format!("could not save the session: {error:#}"),
         }
@@ -362,6 +392,7 @@ impl App {
         if self.cutting == self.selected {
             self.workers.cancel();
         }
+        self.stop_editing();
         self.stickers
             .retain(|sticker| Some(sticker.id) != self.selected);
         let ids: Vec<i32> = self.in_tab().map(|sticker| sticker.id).collect();
@@ -370,6 +401,7 @@ impl App {
     }
 
     fn select(&mut self, id: i32) {
+        self.stop_editing();
         self.selected = Some(id);
         self.notice.clear();
         self.save_memory();
@@ -378,6 +410,7 @@ impl App {
     }
 
     fn show_tab(&mut self, animated: bool) {
+        self.stop_editing();
         self.animated_tab = animated;
         let first = self.in_tab().next().map(|sticker| sticker.id);
         self.selected = first;
@@ -831,7 +864,7 @@ impl App {
                         && let Some(current) = &sticker.cutout
                         && Arc::ptr_eq(current, &cutout)
                     {
-                        sticker.receive_sticker(recipe.style, finished);
+                        sticker.receive_sticker(recipe, finished);
                     }
                 }
             }
@@ -868,15 +901,154 @@ impl App {
                 let mut sticker = Sticker::new(self.next_id, saved.name, opened);
                 sticker.recipe.options = saved.options;
                 sticker.recipe.style = saved.style;
+                if let Some(file) = saved.correction {
+                    match self.read_correction(&file) {
+                        Ok(correction) => sticker.recipe.correction = Some(Arc::new(correction)),
+                        Err(error) => self.notice = format!("{error:#}"),
+                    }
+                }
                 sticker
             }
         };
         self.next_id += 1;
         if pending.select {
+            self.stop_editing();
             self.animated_tab = sticker.animated;
             self.selected = Some(sticker.id);
         }
         self.stickers.push(sticker);
+    }
+
+    fn read_correction(&self, file: &Path) -> Result<Correction> {
+        let storage = self.storage.as_ref().context("there is no session")?;
+        fs::read(storage.images().join(file))
+            .map_err(anyhow::Error::from)
+            .and_then(|file| Correction::from_png(&file))
+            .context("could not read a correction")
+    }
+
+    /// Opens or closes the brush.
+    fn edit(&mut self, editing: bool) {
+        self.stop_editing();
+        if editing && let Some(sticker) = self.selected.and_then(|id| self.find(id)) {
+            sticker.set_editing(true);
+            self.editing = true;
+        }
+        self.give_work();
+        self.show_all();
+    }
+
+    fn stop_editing(&mut self) {
+        self.editing = false;
+        self.easel = None;
+        self.stroke = None;
+        if let Some(sticker) = self.selected.and_then(|id| self.find(id)) {
+            sticker.set_editing(false);
+        }
+    }
+
+    fn start_stroke(&mut self, brush: Brush) {
+        self.stroke = Some(Stroke {
+            points: vec![(brush.x, brush.y)],
+            size: brush.size,
+            keep: brush.keep,
+            follow_edges: brush.follow_edges,
+        });
+        self.show_stroke();
+    }
+
+    fn move_stroke(&mut self, spot: Spot) {
+        if let Some(stroke) = &mut self.stroke {
+            stroke.points.push((spot.x, spot.y));
+            self.show_stroke();
+        }
+    }
+
+    fn end_stroke(&mut self) {
+        let stroke = self.stroke.take();
+        self.show_stroke();
+        let (Some(stroke), Some(easel)) = (stroke, &self.easel) else {
+            return;
+        };
+        let painted = easel.canvas.paint(easel.correction.as_deref(), &stroke);
+        if let Some(correction) = painted {
+            self.change_correction(|sticker| sticker.correct(Some(Arc::new(correction))));
+        }
+    }
+
+    fn undo_correction(&mut self) {
+        self.change_correction(Sticker::undo_correction);
+    }
+
+    fn clear_corrections(&mut self) {
+        self.change_correction(|sticker| sticker.correct(None));
+    }
+
+    fn change_correction(&mut self, change: impl FnOnce(&mut Sticker)) {
+        if let Some(sticker) = self.selected.and_then(|id| self.find(id)) {
+            change(sticker);
+        }
+        self.give_work();
+        self.show_all();
+    }
+
+    /// The path under the brush, in the format of SVG.
+    fn show_stroke(&self) {
+        let mut path = String::new();
+        if let Some(stroke) = &self.stroke {
+            for (index, (x, y)) in stroke.points.iter().enumerate() {
+                let command = if index == 0 { 'M' } else { 'L' };
+                path += &format!("{command} {x} {y} ");
+            }
+            if let [(x, y)] = stroke.points[..] {
+                path += &format!("L {} {y}", x + 0.01); // or a single dot would not appear
+            }
+        }
+        if let Some(window) = self.window.upgrade() {
+            window.set_stroke(path.into());
+        }
+    }
+
+    /// The image under the brush, made again only when something changes.
+    fn show_canvas(&mut self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        window.set_editing(self.editing);
+        let sticker = self.selected_sticker();
+        window.set_thumbnail(
+            sticker.map_or_else(Image::default, |sticker| sticker.thumbnail.clone()),
+        );
+        window.set_can_undo(sticker.is_some_and(Sticker::can_undo));
+        window.set_corrected(sticker.is_some_and(|sticker| sticker.recipe.correction.is_some()));
+        let cutout = sticker.and_then(|sticker| sticker.cutout.clone());
+        let Some(cutout) = cutout.filter(|_| self.editing) else {
+            self.easel = None;
+            window.set_canvas(Image::default());
+            return;
+        };
+        let correction = sticker.and_then(|sticker| sticker.recipe.correction.clone());
+        let same_cutout = |easel: &Easel| Arc::ptr_eq(&easel.cutout, &cutout);
+        let easel = match self.easel.take().filter(same_cutout) {
+            Some(easel) if easel.correction == correction => return self.easel = Some(easel),
+            Some(easel) => Easel {
+                correction,
+                ..easel
+            },
+            None => {
+                let Some(canvas) = cutout.canvas() else {
+                    return;
+                };
+                Easel {
+                    canvas,
+                    cutout,
+                    correction,
+                }
+            }
+        };
+        let view = easel.canvas.view(easel.correction.as_deref());
+        window.set_canvas(to_slint(&view));
+        self.easel = Some(easel);
     }
 
     /// Chooses the next task of each thread that is free.
@@ -910,7 +1082,10 @@ impl App {
             let recipe = sticker.recipe.clone();
             match &sticker.cutout {
                 Some(cutout) => self.workers.dress(sticker.id, cutout.clone(), recipe),
-                None => self.workers.recall(sticker.id, recipe),
+                None => {
+                    let cutout_only = sticker.ready().is_some();
+                    self.workers.recall(sticker.id, recipe, cutout_only);
+                }
             }
             self.quick_busy = true;
         }
@@ -948,6 +1123,7 @@ impl App {
         self.update_player();
         self.show_list();
         self.show_selected();
+        self.show_canvas();
         self.show_pack();
     }
 

@@ -13,6 +13,7 @@ use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::hash;
+use crate::correction::Correction;
 use crate::maker::Options;
 use crate::sticker::Style;
 
@@ -37,6 +38,9 @@ pub struct SavedSticker {
     pub options: Options,
     #[serde(default)]
     pub style: Style,
+    /// The file with what was corrected by hand, in the same folder.
+    #[serde(default)]
+    pub correction: Option<PathBuf>,
 }
 
 /// The folder where the session is kept.
@@ -101,7 +105,8 @@ impl Storage {
         let used: HashSet<_> = session
             .stickers
             .iter()
-            .filter_map(|sticker| sticker.image.file_name())
+            .flat_map(|sticker| [Some(&sticker.image), sticker.correction.as_ref()])
+            .filter_map(|file| file?.file_name())
             .collect();
         for entry in fs::read_dir(self.images())? {
             let entry = entry?;
@@ -134,6 +139,19 @@ pub fn keep_new_image(images: &Path, image: &RgbaImage) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Where a correction is kept.
+pub fn correction_name(correction: &Correction) -> PathBuf {
+    format!("{}.correction.png", correction.id()).into()
+}
+
+pub fn keep_correction(images: &Path, correction: &Correction) -> Result<()> {
+    let path = images.join(correction_name(correction));
+    if !path.exists() {
+        write_whole(&path, &correction.to_png()?)?;
+    }
+    Ok(())
+}
+
 /// Writes beside the file and then replaces it, so that it is never left
 /// incomplete if the program or the computer stops in the middle.
 fn write_whole(path: &Path, content: &[u8]) -> Result<()> {
@@ -159,6 +177,7 @@ mod tests {
             name: "cat".to_string(),
             options: Options::default(),
             style: Style::default(),
+            correction: None,
         }
     }
 
@@ -201,18 +220,24 @@ mod tests {
     #[test]
     fn only_unused_images_are_deleted() {
         let storage = empty_storage("images");
+        let correction = storage.images().join("first.correction.png");
+        fs::write(&correction, "").unwrap();
         let [first, second] = ["first.png", "second.png"].map(|name| {
             let original = storage.folder.join(name);
             fs::write(&original, name).unwrap();
             keep_image(&storage.images(), &original).unwrap()
         });
         let session = Session {
-            stickers: vec![saved(first.clone())],
+            stickers: vec![SavedSticker {
+                correction: Some("first.correction.png".into()),
+                ..saved(first.clone())
+            }],
             ..Session::default()
         };
         storage.delete_unused(&session).unwrap();
 
-        assert!(first.exists() && !second.exists());
+        assert!(first.exists() && correction.exists());
+        assert!(!second.exists());
         fs::remove_dir_all(&storage.folder).unwrap();
     }
 

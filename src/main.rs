@@ -2,7 +2,6 @@ mod background;
 mod cache;
 mod cleanup;
 mod cli;
-#[allow(dead_code)] // until the brush uses it
 mod correction;
 mod distance;
 mod edge_colors;
