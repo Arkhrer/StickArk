@@ -15,8 +15,9 @@ use anyhow::{Context, Result, ensure};
 use rfd::AsyncFileDialog;
 use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 
+use crate::color::{read_color, write_color};
 use crate::correction::{Canvas, Correction, Stroke};
-use crate::entry::{Sticker, name_of, to_choices, to_slint};
+use crate::entry::{Sticker, from_slint_color, name_of, to_choices, to_slint, to_slint_color};
 use crate::maker::{Cutout, Options, Timing};
 use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::player::{PartPlayer, Player, StickerPlayer};
@@ -36,6 +37,15 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 pub fn run(files: &[PathBuf]) -> Result<()> {
     let window = MainWindow::new()?;
     let app = Rc::new(RefCell::new(App::new(&window)));
+    let text = window.global::<ColorText>();
+    text.on_write(|color| write_color(from_slint_color(color)).into());
+    text.on_read(|text| {
+        let color = read_color(&text);
+        ReadColor {
+            valid: color.is_some(),
+            color: to_slint_color(color.unwrap_or_default()),
+        }
+    });
     app.borrow_mut().restore();
     app.borrow_mut().add(files);
 

@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 
 use crate::background::Method;
+use crate::color::{Rgb, read_color};
 use crate::engine::Processor;
 use crate::maker::{Maker, Options, Source, Timing};
 use crate::pack::{AnimationInfo, FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
@@ -53,9 +54,12 @@ struct Args {
     /// The most frames per second in an animation
     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(2..=50))]
     fps: u32,
-    /// Width of the black line around the image, in pixels (0 for none)
+    /// Width of the line around the image, in pixels (0 for none)
     #[arg(long, default_value_t = Style::default().line, value_parser = clap::value_parser!(u32).range(0..=20))]
     line: u32,
+    /// Color of the line, like #ff8800
+    #[arg(long, default_value = "#000000", value_parser = color)]
+    line_color: Rgb,
     /// Width of the white outline, in pixels (0 for none)
     #[arg(long, default_value_t = Style::default().outline, value_parser = clap::value_parser!(u32).range(0..=60))]
     outline: u32,
@@ -150,6 +154,7 @@ fn make(args: &Args, sources: Vec<Source>) -> Result<Vec<FinishedSticker>> {
     };
     let style = Style {
         line: args.line,
+        line_color: args.line_color,
         outline: args.outline,
         shadow: args.shadow,
     };
@@ -215,6 +220,10 @@ fn seconds(text: &str) -> Result<f64, String> {
     }
 }
 
+fn color(text: &str) -> Result<Rgb, String> {
+    read_color(text).ok_or_else(|| "expected a color such as #ff8800".to_string())
+}
+
 /// The end of the file name, in lower case and without the dot.
 fn extension(path: &Path) -> String {
     let extension = path.extension().unwrap_or_default();
@@ -227,11 +236,13 @@ mod tests {
 
     #[test]
     fn options_can_go_anywhere() {
-        let text = "stickark --line 3 one.png --outline 8 two.png pack.wastickers --cpu";
+        let text =
+            "stickark --line 3 --line-color #f80 one.png --outline 8 two.png pack.wastickers --cpu";
         let args = Args::parse_from(text.split(' '));
 
         assert_eq!(args.files.len(), 3);
         assert_eq!((args.line, args.outline, args.cpu), (3, 8, true));
+        assert_eq!(args.line_color, [255, 136, 0]);
     }
 
     #[test]

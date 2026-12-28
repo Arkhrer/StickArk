@@ -1,0 +1,206 @@
+import { LineEdit } from "controls.slint";
+import { Theme } from "theme.slint";
+
+export struct ReadColor {
+    valid: bool,
+    color: color,
+}
+
+/// Colors as text, like #ff8800. The program does this part.
+export global ColorText {
+    pure callback write(color) -> string;
+    callback read(string) -> ReadColor;
+}
+
+/// A small circle over the chosen point, seen over light and dark colors.
+component Knob inherits Rectangle {
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    border-width: 3px;
+    border-color: #000000a0;
+
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        border-width: 2px;
+        border-color: white;
+    }
+}
+
+/// Shows a color and lets the person choose another.
+export component ColorField inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in-out property <color> chosen;
+    callback edited();
+
+    // kept apart, because gray has no hue and black has no saturation: without
+    // them the knobs would jump when passing by one of these
+    property <float> hue; // from 0 to 360
+    property <float> saturation; // the others, from 0 to 1
+    property <float> brightness;
+    property <string> written;
+
+    function place-knobs() {
+        root.hue = root.chosen.to-hsv().hue;
+        root.saturation = root.chosen.to-hsv().saturation;
+        root.brightness = root.chosen.to-hsv().value;
+    }
+
+    function open() {
+        root.place-knobs();
+        root.written = ColorText.write(root.chosen);
+        picker.show();
+    }
+
+    function mix(hue: float, saturation: float, brightness: float) {
+        root.hue = clamp(hue, 0, 359.9);
+        root.saturation = clamp(saturation, 0, 1);
+        root.brightness = clamp(brightness, 0, 1);
+        root.chosen = hsv(root.hue, root.saturation, root.brightness);
+        root.written = ColorText.write(root.chosen);
+        root.edited();
+    }
+
+    function read(text: string) {
+        if (ColorText.read(text).valid) {
+            root.chosen = ColorText.read(text).color;
+            root.place-knobs();
+            root.edited();
+        }
+    }
+
+    min-height: 28px;
+    vertical-stretch: 0;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: ColorText.write(root.chosen);
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.open();
+        }
+    }
+
+    HorizontalLayout {
+        Text {
+            text: root.label;
+            color: root.enabled ? Theme.foreground : Theme.secondary;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        Rectangle {
+            width: 56px;
+            border-radius: 6px;
+            border-width: area.has-hover || keys.has-focus ? 2px : 1px;
+            border-color: area.has-hover || keys.has-focus ? Theme.active : Theme.border;
+            background: root.chosen;
+            opacity: root.enabled ? 1 : 0.35;
+        }
+    }
+
+    keys := FocusScope {
+        width: 0;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.open();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.open(); }
+    }
+
+    picker := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + 4px;
+        width: 240px;
+        height: 236px;
+        close-policy: PopupClosePolicy.close-on-click-outside;
+
+        Rectangle {
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.raised;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 12px;
+
+                shades := Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 4px;
+                    background: hsv(root.hue, 1, 1);
+
+                    Rectangle {
+                        border-radius: parent.border-radius;
+                        background: @linear-gradient(90deg, white, #ffffff00);
+                    }
+
+                    Rectangle {
+                        border-radius: parent.border-radius;
+                        background: @linear-gradient(0deg, black, #00000000);
+                    }
+
+                    Knob {
+                        x: root.saturation * parent.width - self.width / 2;
+                        y: (1 - root.brightness) * parent.height - self.height / 2;
+                    }
+
+                    TouchArea {
+                        function follow() {
+                            root.mix(root.hue, self.mouse-x / self.width, 1 - self.mouse-y / self.height);
+                        }
+
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                self.follow();
+                            }
+                        }
+                        moved => { self.follow(); }
+                    }
+                }
+
+                hues := Rectangle {
+                    height: 16px;
+                    border-radius: 4px;
+                    background: @linear-gradient(90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+
+                    Knob {
+                        x: root.hue / 360 * parent.width - self.width / 2;
+                    }
+
+                    TouchArea {
+                        function follow() {
+                            root.mix(self.mouse-x / self.width * 360, root.saturation, root.brightness);
+                        }
+
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                self.follow();
+                            }
+                        }
+                        moved => { self.follow(); }
+                    }
+                }
+
+                LineEdit {
+                    placeholder-text: "#000000";
+                    text <=> root.written;
+                    edited => { root.read(root.written); }
+                }
+            }
+        }
+    }
+}

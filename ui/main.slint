@@ -6,9 +6,10 @@ import { Preview } from "preview.slint";
 import { SavingBar } from "saving.slint";
 import { Brush, Editor, Spot } from "editor.slint";
 import { Timeline } from "timeline.slint";
+import { ColorText, ReadColor } from "color.slint";
 import { Look, Theme } from "theme.slint";
 
-export { Look, Theme }
+export { ColorText, Look, ReadColor, Theme }
 
 export component MainWindow inherits Window {
     in property <[Item]> items;

@@ -1,3 +1,4 @@
+import { ColorField } from "color.slint";
 import { Button, CheckBox, ComboBox, ScrollArea, Slider } from "controls.slint";
 import { Look, Theme } from "theme.slint";
 
@@ -12,6 +13,7 @@ export struct Choices {
     enlarge: bool,
     // these are fast
     line: float,
+    line-color: color,
     outline: float,
     shadow: int, // the position in the list below
 }
@@ -136,10 +138,17 @@ export component OptionsPanel inherits ScrollArea {
         Heading { title: @tr("Style"); }
 
         Pixels {
-            label: @tr("Black line");
+            label: @tr("Line");
             maximum: 8;
             enabled: root.enabled;
             value <=> root.choices.line;
+            edited => { root.edited(); }
+        }
+
+        ColorField {
+            label: @tr("Color of the line");
+            enabled: root.enabled && root.choices.line > 0;
+            chosen <=> root.choices.line-color;
             edited => { root.edited(); }
         }
 

@@ -3,8 +3,9 @@
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
+use crate::color::Rgb;
 use crate::outline::{line, outline, solid_shape};
-use crate::paint::{BLACK, WHITE, paint_behind};
+use crate::paint::{WHITE, paint_behind};
 use crate::prepare::{
     Bounds, DRAWING_SCALE, center_on_canvas, crop, premultiply, shrink_to_sticker, unpremultiply,
 };
@@ -17,6 +18,7 @@ const MARGIN: u32 = 16; // free space around the outline, for the shadow
 #[serde(default)] // what is missing in a saved file
 pub struct Style {
     pub line: u32,
+    pub line_color: Rgb,
     pub outline: u32,
     #[serde(deserialize_with = "Shadow::read")]
     pub shadow: Shadow,
@@ -26,6 +28,7 @@ impl Default for Style {
     fn default() -> Self {
         Self {
             line: 2,
+            line_color: [0, 0, 0],
             outline: 14,
             shadow: Shadow::Soft,
         }
@@ -46,7 +49,8 @@ pub fn draw(cutout: &RgbaImage, bounds: Bounds, style: &Style) -> RgbaImage {
     // from front to back: each layer goes behind everything painted before it
     let solid = solid_shape(&drawing);
     if style.line > 0 {
-        paint_behind(&mut drawing, BLACK, &line(&solid, line_width));
+        let color = style.line_color.map(|channel| f32::from(channel) / 255.0);
+        paint_behind(&mut drawing, color, &line(&solid, line_width));
     }
     if style.outline > 0 {
         let outline = outline(&solid, line_width + outline_width);
@@ -71,12 +75,24 @@ mod tests {
             line: 0,
             outline: 0,
             shadow: Shadow::None,
+            ..Style::default()
         };
         let sticker = draw(&red_square(), (0, 0, 49, 49), &style);
 
         assert_eq!(sticker.dimensions(), (512, 512));
         assert_eq!(sticker.get_pixel(16, 256).0, [255, 0, 0, 255]);
         assert_eq!(sticker.get_pixel(15, 256).0, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_line_has_the_chosen_color() {
+        let style = Style {
+            line: 4,
+            line_color: [10, 120, 250],
+            ..Style::default()
+        };
+        let sticker = draw(&red_square(), (0, 0, 49, 49), &style);
+        assert_eq!(sticker.get_pixel(32, 256).0, [10, 120, 250, 255]);
     }
 
     #[test]

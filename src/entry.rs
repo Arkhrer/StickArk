@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use image::{ImageFormat, RgbaImage, imageops};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Color, Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::background::Method;
+use crate::color::Rgb;
 use crate::correction::Correction;
 use crate::maker::{Cutout, Options, Recipe, Timing};
 use crate::pack::FinishedSticker;
@@ -98,6 +99,7 @@ impl Sticker {
         });
         self.set_style(Style {
             line: choices.line as u32,
+            line_color: from_slint_color(choices.line_color),
             outline: choices.outline as u32,
             shadow: SHADOWS
                 .get(choices.shadow as usize)
@@ -256,6 +258,7 @@ pub fn to_choices(options: &Options, style: &Style, has_background: bool) -> Cho
         clean_colors: treatment.clean_colors,
         enlarge: treatment.enlarge,
         line: style.line as f32,
+        line_color: to_slint_color(style.line_color),
         outline: style.outline as f32,
         shadow: shadow.unwrap_or(0) as i32,
     }
@@ -273,6 +276,14 @@ fn thumbnail(image: &RgbaImage) -> Image {
     let resize = |side: u32| (side * THUMBNAIL_SIZE / longest).max(1);
     let (width, height) = (resize(image.width()), resize(image.height()));
     to_slint(&imageops::thumbnail(image, width, height))
+}
+
+pub fn to_slint_color([r, g, b]: Rgb) -> Color {
+    Color::from_rgb_u8(r, g, b)
+}
+
+pub fn from_slint_color(color: Color) -> Rgb {
+    [color.red(), color.green(), color.blue()]
 }
 
 pub fn to_slint(image: &RgbaImage) -> Image {
@@ -308,6 +319,7 @@ mod tests {
         choices.method = 2;
         choices.outline = 20.0;
         choices.shadow = 2;
+        choices.line_color = Color::from_rgb_u8(1, 2, 3);
         sticker.apply(&choices);
 
         assert_eq!(sticker.recipe.options.treatment.method, Some(Method::Isnet));

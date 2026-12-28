@@ -3,6 +3,7 @@ mod cache;
 mod cleanup;
 mod cli;
 mod clipboard;
+mod color;
 mod correction;
 mod distance;
 mod edge_colors;
