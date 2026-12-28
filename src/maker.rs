@@ -12,17 +12,19 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{self, Cache, Cached, Parts};
-use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
+use crate::cleanup::{OldOutline, SMALLEST_PIECE, clean_cutout, has_old_outline, remove_specks};
 use crate::correction::{Canvas, Correction};
 use crate::engine::{Engine, Processor, Report};
 use crate::film::Film;
 use crate::fit::encode_to_fit;
 use crate::fringes::clean_fringes;
 use crate::pack::{AnimationInfo, FinishedSticker};
+use crate::palette::Palette;
 use crate::picture::{
     FRAME_SIZE, STILL_SIZE, Treatment, cut_out, finish_cutout, improve_cutouts, is_cutout,
 };
 use crate::prepare::{STICKER_SIZE, content_bounds, join_bounds};
+use crate::rescue::rescue;
 use crate::steady::steady;
 use crate::sticker::{Style, draw};
 use crate::timing::{LONGEST_PART, Shot, cut, find_loop, resample};
@@ -33,7 +35,11 @@ const MAX_ANIMATION_BYTES: usize = 500_000;
 
 /// Change this when what comes after the models starts to give another result.
 /// Unlike the version of the cache, it keeps what the models answered.
-const FINISH_VERSION: u32 = 1;
+const FINISH_VERSION: u32 = 2;
+
+/// The same as `SMALLEST_PIECE`, for animations whose movement already told
+/// which small pieces, like the tip of a finger, are of the character.
+const SMALLEST_MOVING_PIECE: f32 = 0.00015;
 
 /// Everything that changes the cutout. A new choice here means doing the slow
 /// step again, unlike a new `Style`.
@@ -498,7 +504,6 @@ impl Maker {
         } else {
             frames
         };
-        let frames = steady(&frames, !had_background);
         Ok(Cutout {
             frames: finish_frames(frames, had_background, options),
             movement: Some(Movement {
@@ -556,7 +561,7 @@ fn finish_image(image: RgbaImage, had_background: bool, options: &Options) -> Rg
         if options.treatment.method.is_none() {
             return image; // the person wants the background
         }
-        finish_cutout(&image, old_outline)
+        finish_cutout(&image, old_outline, SMALLEST_PIECE)
     } else {
         let image = if options.treatment.clean_colors {
             clean_fringes(&image)
@@ -566,20 +571,27 @@ fn finish_image(image: RgbaImage, had_background: bool, options: &Options) -> Rg
         if !options.clean {
             return image;
         }
-        clean_cutout(&image, old_outline)
+        clean_cutout(&image, old_outline, SMALLEST_PIECE)
     };
     finished.unwrap_or_else(|| empty_like(&image))
 }
 
-/// The same fixes for the frames of an animation, all with the same decisions.
+/// The same fixes for the frames of an animation, all with the same decisions,
+/// and others that only the movement makes possible.
 fn finish_frames(
-    frames: Vec<RgbaImage>,
+    mut frames: Vec<RgbaImage>,
     had_background: bool,
     options: &Options,
 ) -> Vec<RgbaImage> {
     if had_background && options.treatment.method.is_none() {
-        return frames; // the person wants the background
+        return steady(&frames, false); // the person wants the background
     }
+    let mut smallest_piece = SMALLEST_PIECE;
+    if had_background && let Some(palette) = Palette::learn(&frames) {
+        frames = rescue(frames, &palette);
+        smallest_piece = SMALLEST_MOVING_PIECE;
+    }
+    let frames = steady(&frames, !had_background);
     if !had_background && !options.clean {
         return frames.par_iter().map(remove_specks).collect();
     }
@@ -590,7 +602,9 @@ fn finish_frames(
     };
     frames
         .par_iter()
-        .map(|frame| finish_cutout(frame, old_outline).unwrap_or_else(|| empty_like(frame)))
+        .map(|frame| {
+            finish_cutout(frame, old_outline, smallest_piece).unwrap_or_else(|| empty_like(frame))
+        })
         .collect()
 }
 

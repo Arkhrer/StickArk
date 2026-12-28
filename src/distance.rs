@@ -29,6 +29,13 @@ pub fn near(shape: &Mask, radius: f32) -> Mask {
     distance_to(shape, radius.ceil() as u32).map(|distance| distance <= radius)
 }
 
+/// The shape without the parts thinner than twice the `radius`: it shrinks, and
+/// what is left grows back.
+pub fn without_thin(shape: &Mask, radius: f32) -> Mask {
+    let shrunk = near(&shape.inverted(), radius).inverted();
+    near(&shrunk, radius)
+}
+
 /// Distance to the shape looking only up and down, within each column.
 ///
 /// All columns advance together, one row at a time. Going down one column and
@@ -76,5 +83,15 @@ mod tests {
 
         assert_eq!(distance.get(5, 0), 5.0);
         assert!(distance.get(6, 0) > 5.0);
+    }
+
+    #[test]
+    fn thin_parts_go_away() {
+        // a square with a line coming out of it
+        let shape = Mask::from_fn(20, 9, |x, y| x < 9 || y == 4);
+        let opened = without_thin(&shape, 1.0);
+
+        assert!(opened.get(4, 4));
+        assert!(!opened.get(15, 4));
     }
 }

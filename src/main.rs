@@ -18,12 +18,12 @@ mod models;
 mod outline;
 mod pack;
 mod paint;
-#[cfg_attr(not(test), expect(dead_code))] // until the movement uses it
 mod palette;
 mod picture;
 mod player;
 mod prepare;
 mod regions;
+mod rescue;
 mod restore;
 mod separate;
 mod session;

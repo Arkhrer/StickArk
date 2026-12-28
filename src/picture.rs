@@ -165,8 +165,15 @@ fn is_small((width, height): (u32, u32)) -> bool {
 }
 
 /// Fixes the edges of what `cut_out` returns, or `None` if nothing was left.
-pub fn finish_cutout(cutout: &RgbaImage, old_outline: OldOutline) -> Option<RgbaImage> {
-    clean_cutout(cutout, old_outline).map(|cutout| recover_edge_colors(&cutout))
+///
+/// See `clean_cutout` for the `smallest_piece`.
+pub fn finish_cutout(
+    cutout: &RgbaImage,
+    old_outline: OldOutline,
+    smallest_piece: f32,
+) -> Option<RgbaImage> {
+    let clean = clean_cutout(cutout, old_outline, smallest_piece)?;
+    Some(recover_edge_colors(&clean))
 }
 
 fn enlarge_small(engine: &mut Engine, mut images: Vec<RgbImage>) -> Result<Vec<RgbImage>> {
