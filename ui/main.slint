@@ -55,6 +55,7 @@ export component MainWindow inherits Window {
     callback use-style-on-all();
     callback reset-style();
     callback open-settings();
+    callback quit();
     callback part-grabbed();
     callback part-start-moved(float);
     callback part-end-moved(float);
@@ -87,21 +88,118 @@ export component MainWindow inherits Window {
     default-font-family: Theme.font;
     forward-focus: shortcuts;
 
-    shortcuts := FocusScope {
-        KeyBinding {
-            keys: @keys(Control + O);
-            activated => { root.add(); }
+    // These shortcuts come before everything, even a text field with the focus.
+    // The ones that a text field also uses are in `shortcuts`, below.
+    MenuBar {
+        Menu {
+            title: @tr("File");
+
+            MenuItem {
+                title: @tr("Add images…");
+                shortcut: @keys(Control + O);
+                activated => { root.add(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Save this sticker…");
+                enabled: root.sticker-ready;
+                activated => { root.save-sticker(); }
+            }
+
+            MenuItem {
+                title: @tr("Create the pack…");
+                enabled: root.pack-ready;
+                activated => { root.save-pack(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Quit");
+                shortcut: @keys(Control + Q);
+                role: MenuItemRole.quit;
+                activated => { root.quit(); }
+            }
         }
 
-        // a text field with the focus takes this one first, to paste text
+        Menu {
+            title: @tr("Edit");
+
+            MenuItem {
+                title: @tr("Undo the last stroke") + " (Ctrl+Z)";
+                enabled: root.editing && root.can-undo;
+                activated => { root.undo-correction(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Paste an image") + " (Ctrl+V)";
+                activated => { root.paste(); }
+            }
+
+            MenuItem {
+                title: @tr("Remove the sticker") + " (Delete)";
+                enabled: root.selected >= 0;
+                activated => { root.remove(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Correct the cutout by hand");
+                enabled: root.selected >= 0 && !root.animated && !root.editing;
+                activated => { root.edit(true); }
+            }
+        }
+
+        Menu {
+            title: @tr("Options");
+
+            MenuItem {
+                title: @tr("Use these options on all");
+                enabled: root.selected >= 0;
+                activated => { root.use-options-on-all(); }
+            }
+
+            MenuItem {
+                title: @tr("Use this style on all");
+                enabled: root.selected >= 0;
+                activated => { root.use-style-on-all(); }
+            }
+
+            MenuItem {
+                title: @tr("Reset the style");
+                enabled: root.selected >= 0;
+                activated => { root.reset-style(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Settings…");
+                shortcut: @keys(Control + Comma);
+                role: MenuItemRole.preferences;
+                activated => { root.open-settings(); }
+            }
+        }
+    }
+
+    shortcuts := FocusScope {
         KeyBinding {
             keys: @keys(Control + V);
             activated => { root.paste(); }
         }
 
         KeyBinding {
-            keys: @keys(Control + Comma);
-            activated => { root.open-settings(); }
+            keys: @keys(Control + Z);
+            activated => {
+                if (root.editing && root.can-undo) {
+                    root.undo-correction();
+                }
+            }
         }
 
         KeyBinding {
@@ -199,7 +297,6 @@ export component MainWindow inherits Window {
                     use-options-on-all => { root.use-options-on-all(); }
                     use-style-on-all => { root.use-style-on-all(); }
                     reset-style => { root.reset-style(); }
-                    open-settings => { root.open-settings(); }
                 }
             }
 

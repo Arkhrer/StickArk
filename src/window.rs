@@ -151,6 +151,13 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
             }
         }
     });
+    window.on_quit({
+        let windows = (window.as_weak(), settings_window.as_weak());
+        move || {
+            hide(&windows.0);
+            hide(&windows.1);
+        }
+    });
     // the program only ends when no window is left
     window.window().on_close_requested({
         let window = settings_window.as_weak();
@@ -164,7 +171,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-fn hide(window: &slint::Weak<SettingsWindow>) {
+fn hide(window: &slint::Weak<impl ComponentHandle>) {
     if let Some(window) = window.upgrade() {
         let _ = window.hide(); // it only fails if there is no window at all
     }

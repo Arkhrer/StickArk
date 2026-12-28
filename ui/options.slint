@@ -60,7 +60,6 @@ export component OptionsPanel inherits ScrollArea {
     callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
-    callback open-settings();
 
     VerticalLayout {
         padding-right: 14px;
@@ -182,13 +181,6 @@ export component OptionsPanel inherits ScrollArea {
             text: @tr("Reset the style");
             enabled: root.enabled;
             clicked => { root.reset-style(); }
-        }
-
-        Rectangle { height: 6px; }
-
-        Button {
-            text: @tr("Settings…");
-            clicked => { root.open-settings(); }
         }
     }
 }

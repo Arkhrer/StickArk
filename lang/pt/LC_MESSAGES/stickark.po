@@ -464,3 +464,24 @@ msgstr "não consegui copiar a imagem"
 
 msgid "something went wrong; the terminal has the details"
 msgstr "algo deu errado; os detalhes estão no terminal"
+
+msgid "File"
+msgstr "Arquivo"
+
+msgid "Quit"
+msgstr "Sair"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Undo the last stroke"
+msgstr "Desfazer a última pincelada"
+
+msgid "Paste an image"
+msgstr "Colar uma imagem"
+
+msgid "Remove the sticker"
+msgstr "Remover o sticker"
+
+msgid "Options"
+msgstr "Opções"
