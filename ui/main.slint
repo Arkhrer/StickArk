@@ -16,9 +16,7 @@ export { ColorText, Language, LanguageChoice, Look, ReadColor, Settings, Setting
 export component MainWindow inherits Window {
     in property <[Item]> items;
     in property <int> selected: -1; // the id of an item
-    in property <int> still-count;
-    in property <int> animated-count;
-    in property <bool> animated-tab;
+    in property <bool> animated; // the selected one
     in property <image> picture;
     in property <image> thumbnail; // the same picture, but small
     in property <bool> playing; // whether the picture is moving
@@ -52,7 +50,6 @@ export component MainWindow inherits Window {
     callback paste();
     callback remove();
     callback select(int);
-    callback show-tab(bool);
     callback edited();
     callback use-options-on-all();
     callback use-style-on-all();
@@ -123,11 +120,7 @@ export component MainWindow inherits Window {
                     width: 220px;
                     items: root.items;
                     selected: root.selected;
-                    still-count: root.still-count;
-                    animated-count: root.animated-count;
-                    animated-tab: root.animated-tab;
                     select(id) => { root.select(id); }
-                    show-tab(animated) => { root.show-tab(animated); }
                     add => { root.add(); }
                     remove => { root.remove(); }
                 }
@@ -162,7 +155,7 @@ export component MainWindow inherits Window {
                         done => { root.edit(false); }
                     }
 
-                    if !root.animated-tab && root.selected >= 0 && !root.editing: HorizontalLayout {
+                    if !root.animated && root.selected >= 0 && !root.editing: HorizontalLayout {
                         alignment: start;
 
                         Button {
@@ -172,7 +165,7 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    if root.animated-tab && root.selected >= 0: Timeline {
+                    if root.animated && root.selected >= 0: Timeline {
                         thumbnails: root.film-thumbnails;
                         total: root.film-length;
                         start: root.part-start;

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, RgbaImage};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::cache::hash;
 use crate::correction::Correction;
@@ -24,10 +24,27 @@ const BROKEN: &str = "session.broken.json";
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)] // what is missing in a file of an older version
 pub struct Session {
-    /// The still pack and the animated one.
-    pub titles: [String; 2],
+    /// The name of the pack.
+    #[serde(alias = "titles", deserialize_with = "read_title")]
+    pub title: String,
     pub author: String,
     pub stickers: Vec<SavedSticker>,
+}
+
+/// The first versions had one pack of still stickers and another of animated
+/// ones, each with its title.
+fn read_title<'de, D: Deserializer<'de>>(file: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Now(String),
+        Before([String; 2]),
+    }
+    Ok(match Saved::deserialize(file)? {
+        Saved::Now(title) => title,
+        Saved::Before([still, animated]) if still.is_empty() => animated,
+        Saved::Before([still, _]) => still,
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -217,6 +234,18 @@ mod tests {
         assert_eq!(session.stickers[0].style.line, 5);
         assert_eq!(session.stickers[0].style.outline, Style::default().outline);
         assert_eq!(session.stickers[0].options, Options::default());
+    }
+
+    #[test]
+    fn there_used_to_be_two_titles() {
+        let read = |titles: &str| {
+            let text = format!(r#"{{"titles": {titles}}}"#);
+            serde_json::from_str::<Session>(&text).unwrap().title
+        };
+        assert_eq!(read(r#"["Still", "Animated"]"#), "Still");
+        assert_eq!(read(r#"["", "Animated"]"#), "Animated");
+        let session: Session = serde_json::from_str(r#"{"title": "Oguri"}"#).unwrap();
+        assert_eq!(session.title, "Oguri");
     }
 
     #[test]

@@ -125,7 +125,6 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_step_part_end(with(&app, |app, frames| app.step_side(Side::End, frames)));
     window.on_step_part(with(&app, App::step_part));
     window.on_pause(with(&app, App::pause));
-    window.on_show_tab(with(&app, App::show_tab));
     window.on_save_session(action(App::save_session));
 
     settings_window.on_edited({
@@ -287,10 +286,9 @@ struct App {
     items: Rc<VecModel<Item>>,
     stickers: Vec<Sticker>,
     next_id: i32,
-    animated_tab: bool,
     selected: Option<i32>,
-    /// One title for the still pack and another for the animated one.
-    titles: [String; 2],
+    /// The name of the pack.
+    title: String,
     author: String,
     settings: Settings,
     notice: String,
@@ -343,9 +341,8 @@ impl App {
             items,
             stickers: Vec::new(),
             next_id: 0,
-            animated_tab: false,
             selected: None,
-            titles: Default::default(),
+            title: String::new(),
             author: String::new(),
             settings,
             notice: String::new(),
@@ -409,7 +406,7 @@ impl App {
             Ok(session) => session,
             Err(error) => return self.say(format!("{error:#}")),
         };
-        self.titles = session.titles.clone();
+        self.title = session.title.clone();
         self.author = session.author.clone();
         let stickers = session.stickers.iter().enumerate();
         self.to_open
@@ -437,7 +434,7 @@ impl App {
             PendingImage::New { .. } => None,
         });
         Session {
-            titles: self.titles.clone(),
+            title: self.title.clone(),
             author: self.author.clone(),
             stickers: opened.chain(pending).collect(),
         }
@@ -479,7 +476,8 @@ impl App {
     /// Removes the selected sticker and selects the one that takes its place.
     fn remove(&mut self) {
         let Some(position) = self
-            .in_tab()
+            .stickers
+            .iter()
             .position(|sticker| Some(sticker.id) == self.selected)
         else {
             return;
@@ -490,7 +488,7 @@ impl App {
         self.stop_editing();
         self.stickers
             .retain(|sticker| Some(sticker.id) != self.selected);
-        let ids: Vec<i32> = self.in_tab().map(|sticker| sticker.id).collect();
+        let ids: Vec<i32> = self.stickers.iter().map(|sticker| sticker.id).collect();
         self.selected = ids.get(position).or(ids.last()).copied();
         self.show_all();
     }
@@ -500,16 +498,6 @@ impl App {
         self.selected = Some(id);
         self.notice.clear();
         self.save_memory();
-        self.give_work();
-        self.show_all();
-    }
-
-    fn show_tab(&mut self, animated: bool) {
-        self.stop_editing();
-        self.animated_tab = animated;
-        let first = self.in_tab().next().map(|sticker| sticker.id);
-        self.selected = first;
-        self.notice.clear();
         self.give_work();
         self.show_all();
     }
@@ -532,7 +520,7 @@ impl App {
         self.show_all();
     }
 
-    /// Copies how the selected image is treated to the others of the same tab.
+    /// Copies how the selected image is treated to the others.
     fn use_options_on_all(&mut self) {
         let Some(options) = self
             .selected
@@ -542,9 +530,6 @@ impl App {
             return;
         };
         for sticker in &mut self.stickers {
-            if sticker.animated != self.animated_tab {
-                continue;
-            }
             let before = sticker.recipe.options.clone();
             sticker.copy_options(&options);
             if sticker.recipe.options != before && self.cutting == Some(sticker.id) {
@@ -555,7 +540,7 @@ impl App {
         self.show_all();
     }
 
-    /// Copies the style of the selected sticker to the others of the same tab.
+    /// Copies the style of the selected sticker to the others.
     fn use_style_on_all(&mut self) {
         let Some(style) = self
             .selected
@@ -565,9 +550,7 @@ impl App {
             return;
         };
         for sticker in &mut self.stickers {
-            if sticker.animated == self.animated_tab {
-                sticker.set_style(style.clone());
-            }
+            sticker.set_style(style.clone());
         }
         self.give_work();
         self.show_all();
@@ -583,7 +566,7 @@ impl App {
 
     fn read_pack_names(&mut self) {
         if let Some(window) = self.window.upgrade() {
-            self.titles[usize::from(self.animated_tab)] = window.get_pack_title().into();
+            self.title = window.get_pack_title().into();
             self.author = window.get_author().into();
         }
         self.notice.clear();
@@ -606,10 +589,9 @@ impl App {
     }
 
     fn sticker_to_save(&self) -> Result<Document> {
-        let selected = self
-            .in_tab()
-            .find(|sticker| Some(sticker.id) == self.selected);
-        let sticker = selected.context(tr("no sticker is selected"))?;
+        let sticker = self
+            .selected_sticker()
+            .context(tr("no sticker is selected"))?;
         let finished = sticker
             .ready()
             .context(tr("the sticker is not ready yet"))?;
@@ -620,9 +602,9 @@ impl App {
         })
     }
 
-    /// What keeps the current tab from becoming a pack, if anything.
+    /// What keeps the stickers from becoming a pack, if anything.
     fn missing_for_pack(&self) -> Option<String> {
-        if self.in_tab().next().is_none() {
+        if self.stickers.is_empty() {
             return Some(String::new());
         }
         self.check_pack().err().map(|error| format!("{error:#}"))
@@ -630,13 +612,14 @@ impl App {
 
     /// The information and the stickers of the pack, if it is complete.
     fn check_pack(&self) -> Result<(PackInfo, Vec<&FinishedSticker>)> {
-        let title = &self.titles[usize::from(self.animated_tab)];
-        let info = PackInfo::new(title, &self.author, self.in_tab().count())?;
+        let info = PackInfo::new(&self.title, &self.author, self.stickers.len())?;
         ensure!(
-            self.in_tab().all(|sticker| sticker.problem.is_none()),
+            self.stickers
+                .iter()
+                .all(|sticker| sticker.problem.is_none()),
             tr("fix or remove the sticker that failed")
         );
-        let stickers: Option<Vec<_>> = self.in_tab().map(Sticker::ready).collect();
+        let stickers: Option<Vec<_>> = self.stickers.iter().map(Sticker::ready).collect();
         Ok((
             info,
             stickers.context(tr("some stickers are not ready yet"))?,
@@ -663,7 +646,8 @@ impl App {
     }
 
     fn selected_sticker(&self) -> Option<&Sticker> {
-        self.in_tab()
+        self.stickers
+            .iter()
             .find(|sticker| Some(sticker.id) == self.selected)
     }
 
@@ -1024,7 +1008,6 @@ impl App {
         self.next_id += 1;
         if pending.select {
             self.stop_editing();
-            self.animated_tab = sticker.animated;
             self.selected = Some(sticker.id);
         }
         self.stickers.push(sticker);
@@ -1229,12 +1212,6 @@ impl App {
         self.stickers.iter_mut().find(|sticker| sticker.id == id)
     }
 
-    fn in_tab(&self) -> impl Iterator<Item = &Sticker> {
-        self.stickers
-            .iter()
-            .filter(|sticker| sticker.animated == self.animated_tab)
-    }
-
     fn show_all(&mut self) {
         self.update_player();
         self.show_list();
@@ -1248,7 +1225,7 @@ impl App {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        window.set_pack_title(self.titles[usize::from(self.animated_tab)].as_str().into());
+        window.set_pack_title(self.title.as_str().into());
         window.set_author(self.author.as_str().into());
 
         let missing = self.missing_for_pack();
@@ -1294,10 +1271,8 @@ impl App {
     }
 
     fn show_list(&self) {
-        let Some(window) = self.window.upgrade() else {
-            return; // already closed
-        };
-        let items: Vec<Item> = self.in_tab().map(|sticker| self.item_of(sticker)).collect();
+        let items = self.stickers.iter().map(|sticker| self.item_of(sticker));
+        let items: Vec<Item> = items.collect();
         let same_stickers = items.len() == self.items.row_count()
             && items
                 .iter()
@@ -1310,12 +1285,6 @@ impl App {
         } else {
             self.items.set_vec(items);
         }
-
-        let animated = self.stickers.iter().filter(|sticker| sticker.animated);
-        let animated = animated.count();
-        window.set_animated_count(animated as i32);
-        window.set_still_count((self.stickers.len() - animated) as i32);
-        window.set_animated_tab(self.animated_tab);
     }
 
     fn item_of(&self, sticker: &Sticker) -> Item {
@@ -1332,6 +1301,7 @@ impl App {
             id: sticker.id,
             name: sticker.name.as_str().into(),
             thumbnail: sticker.thumbnail.clone(),
+            animated: sticker.animated,
             status,
         }
     }
@@ -1344,9 +1314,8 @@ impl App {
             return; // the preview is showing the frame under the mouse
         }
         self.show_timeline(&window);
-        let selected = self
-            .in_tab()
-            .find(|sticker| Some(sticker.id) == self.selected);
+        let selected = self.selected_sticker();
+        window.set_animated(selected.is_some_and(|sticker| sticker.animated));
         window.set_selected(selected.map_or(-1, |sticker| sticker.id));
         let ready = selected.is_some_and(|sticker| sticker.ready().is_some());
         window.set_sticker_ready(ready);

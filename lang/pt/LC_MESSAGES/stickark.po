@@ -10,11 +10,8 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 # The list and the bar at the bottom
-msgid "Still {}"
-msgstr "Parados {}"
-
-msgid "Animated {}"
-msgstr "Animados {}"
+msgid "Animated"
+msgstr "Animado"
 
 msgid "Working…"
 msgstr "Trabalhando…"

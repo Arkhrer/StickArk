@@ -9,6 +9,7 @@ export struct Item {
     id: int,
     name: string,
     thumbnail: image,
+    animated: bool,
     status: Status,
 }
 
@@ -56,10 +57,11 @@ component Row inherits Rectangle {
                 overflow: elide;
             }
 
-            if root.item.status != Status.ready: Text {
+            if root.item.status != Status.ready || root.item.animated: Text {
                 text: root.item.status == Status.working ? @tr("Working…")
                     : root.item.status == Status.failed ? @tr("Failed")
-                    : @tr("Waiting");
+                    : root.item.status == Status.waiting ? @tr("Waiting")
+                    : @tr("Animated");
                 color: parent.color.transparentize(0.35);
                 font-size: 0.85rem;
             }
@@ -67,38 +69,15 @@ component Row inherits Rectangle {
     }
 }
 
-/// The stickers of the current tab. WhatsApp does not mix still and animated
-/// ones, so each kind has its own tab and becomes its own pack.
+/// The stickers of the pack, still and animated.
 export component StickerList inherits VerticalLayout {
     in property <[Item]> items;
     in property <int> selected;
-    in property <int> still-count;
-    in property <int> animated-count;
-    in property <bool> animated-tab;
     callback select(int);
-    callback show-tab(bool);
     callback add();
     callback remove();
 
     spacing: 8px;
-
-    HorizontalLayout {
-        spacing: 8px;
-
-        Button {
-            text: @tr("Still {}", root.still-count);
-            horizontal-stretch: 1;
-            selected: !root.animated-tab;
-            clicked => { root.show-tab(false); }
-        }
-
-        Button {
-            text: @tr("Animated {}", root.animated-count);
-            horizontal-stretch: 1;
-            selected: root.animated-tab;
-            clicked => { root.show-tab(true); }
-        }
-    }
 
     Rectangle {
         vertical-stretch: 1;
