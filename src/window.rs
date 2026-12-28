@@ -17,7 +17,7 @@ use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 
 use crate::entry::{Sticker, name_of, to_choices, to_slint};
 use crate::maker::{Options, Timing};
-use crate::pack::{FinishedSticker, PackInfo, write_pack};
+use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::player::Player;
 use crate::session::{SavedSticker, Session, Storage};
 use crate::sticker::Style;
@@ -65,6 +65,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     });
     window.on_part_grabbed(action(App::grab_part));
     window.on_part_released(action(App::release_part));
+    window.on_extract_frame(action(App::extract_frame));
     window.on_use_loop(action(App::use_loop));
     window.on_use_whole_film(action(App::use_whole_film));
 
@@ -146,7 +147,7 @@ struct Pending {
 }
 
 enum PendingImage {
-    New(PathBuf),
+    New { file: PathBuf, name: String },
     Saved(SavedSticker),
 }
 
@@ -157,6 +158,8 @@ struct Playing {
     player: Player,
     /// Where the sticker starts in the original animation.
     start: u32,
+    /// The moment on the screen, in the original animation.
+    position: u32,
 }
 
 /// The animation in the timeline.
@@ -255,7 +258,10 @@ impl App {
     fn add(&mut self, files: &[PathBuf]) {
         let files = files.iter().enumerate();
         self.to_open.extend(files.map(|(index, file)| Pending {
-            image: PendingImage::New(file.clone()),
+            image: PendingImage::New {
+                file: file.clone(),
+                name: name_of(file),
+            },
             select: index == 0,
         }));
         self.give_work();
@@ -298,7 +304,7 @@ impl App {
         let pending = self.opening.iter().chain(&self.to_open);
         let pending = pending.filter_map(|pending| match &pending.image {
             PendingImage::Saved(sticker) => Some(sticker.clone()),
-            PendingImage::New(_) => None,
+            PendingImage::New { .. } => None,
         });
         Session {
             titles: self.titles.clone(),
@@ -618,6 +624,22 @@ impl App {
         self.show_all();
     }
 
+    /// Makes a still sticker of the frame on the screen.
+    fn extract_frame(&mut self) {
+        let Some((sticker, strip)) = self.selected_strip() else {
+            return;
+        };
+        let moment = match &self.playing {
+            Some(playing) => playing.position,
+            None => strip.part(&sticker.recipe.options.timing).0,
+        };
+        let name = format!("{} {}", sticker.name, strip.frame_at(moment) + 1);
+        let storage = self.storage.as_ref();
+        let folder = storage.map_or_else(std::env::temp_dir, Storage::images);
+        self.workers
+            .extract(sticker.file.clone(), moment, folder, name);
+    }
+
     fn pause(&mut self, paused: bool) {
         self.paused = paused;
         if paused {
@@ -657,6 +679,7 @@ impl App {
                 version: sticker.version,
                 player,
                 start: animation.start,
+                position: animation.start,
             });
             self.playing = playing;
             self.play_next_frame();
@@ -680,6 +703,7 @@ impl App {
             return self.stop_playing();
         };
         let position = playing.start + showing.start.as_millis() as u32;
+        playing.position = position;
         if let Some(window) = self.window.upgrade() {
             window.set_picture(to_slint(&showing.image));
             window.set_position(position as f32);
@@ -726,6 +750,11 @@ impl App {
                         strip: strip.ok(),
                     });
                 }
+                News::Extracted(name, Ok(file)) => self.to_open.push_back(Pending {
+                    image: PendingImage::New { file, name },
+                    select: true,
+                }),
+                News::Extracted(_, Err(error)) => self.notice = format!("{error:#}"),
                 News::CutOut(id, cutout) => {
                     let cancelled = self.workers.is_cancelled();
                     self.cutting = None;
@@ -777,7 +806,7 @@ impl App {
             }
         };
         let sticker = match pending.image {
-            PendingImage::New(file) => Sticker::new(self.next_id, name_of(&file), opened),
+            PendingImage::New { name, .. } => Sticker::new(self.next_id, name, opened),
             PendingImage::Saved(saved) => {
                 let mut sticker = Sticker::new(self.next_id, saved.name, opened);
                 sticker.recipe.options = saved.options;
@@ -809,7 +838,7 @@ impl App {
         if let Some(pending) = self.to_open.pop_front() {
             let images = self.storage.as_ref().map(Storage::images);
             match (&pending.image, images) {
-                (PendingImage::New(file), images) => self.workers.open(file.clone(), images),
+                (PendingImage::New { file, .. }, images) => self.workers.open(file.clone(), images),
                 (PendingImage::Saved(sticker), images) => {
                     let file = images.unwrap_or_default().join(&sticker.image);
                     self.workers.open(file, None); // it is already there
@@ -830,12 +859,13 @@ impl App {
         }
     }
 
-    /// The selected animation, if its frames are still to be read and there is
-    /// nothing more urgent to do with it.
+    /// The selected animation, if its frames are still to be read. Only the
+    /// search in the cache, which is faster, comes before.
     fn to_unroll(&self) -> Option<&Sticker> {
         let sticker = self.selected_sticker()?;
         let done = self.unrolled.as_ref().map(|unrolled| unrolled.id) == Some(sticker.id);
-        (sticker.animated && !done && !sticker.needs_quick_task()).then_some(sticker)
+        let searching = sticker.cutout.is_none() && sticker.needs_quick_task();
+        (sticker.animated && !done && !searching).then_some(sticker)
     }
 
     /// The first sticker that meets a condition, or the selected one if it does
@@ -908,7 +938,8 @@ impl App {
             }
             None => {
                 window.set_film_length(0.0);
-                self.show_film(None);
+                window.set_part_start(0.0);
+                window.set_part_end(0.0);
             }
         }
     }
@@ -1011,12 +1042,18 @@ fn describe(sticker: &FinishedSticker) -> String {
     let size = sticker.file.len().div_ceil(1000);
     match &sticker.animation {
         None => format!("{size} KB of 100"),
-        Some(animation) => format!(
-            "{size} KB of 500 · {:.1} s · {:.0} frames per second · quality {}",
-            (animation.end - animation.start) as f64 / 1000.0,
-            animation.rate,
-            animation.quality
-        ),
+        Some(animation) => {
+            format!(
+                "{size} KB of 500 · {:.1} s · {:.0} frames per second · quality {}",
+                (animation.end - animation.start) as f64 / 1000.0,
+                animation.rate,
+                animation.quality
+            ) + if animation.quality < LOW_QUALITY {
+                " · a shorter part would look better"
+            } else {
+                ""
+            }
+        }
     }
 }
 

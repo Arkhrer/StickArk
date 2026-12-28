@@ -18,10 +18,12 @@ use image::RgbaImage;
 
 use crate::cache::{self, Cache};
 use crate::engine::{Processor, Report};
+use crate::film::Film;
 use crate::maker::{Cutout, Maker, Recipe, Source};
 use crate::pack::FinishedSticker;
-use crate::session::keep_image;
+use crate::session::{keep_image, keep_new_image};
 use crate::strip::Strip;
+use crate::timing::frame_index;
 
 struct CutTask {
     id: i32,
@@ -43,6 +45,12 @@ enum QuickTask {
         id: i32,
         file: PathBuf,
     },
+    Extract {
+        file: PathBuf,
+        moment: u32,
+        folder: PathBuf,
+        name: String,
+    },
     Dress {
         id: i32,
         cutout: Arc<Cutout>,
@@ -55,6 +63,8 @@ pub enum News {
     Opened(Result<Opened>),
     Recalled(i32, Recipe, Memory),
     Unrolled(i32, Result<Strip>),
+    /// Where a frame was saved, and the name for its sticker.
+    Extracted(String, Result<PathBuf>),
     Progress(String),
     CutOut(i32, Result<Arc<Cutout>>),
     Dressed {
@@ -137,6 +147,16 @@ impl Workers {
         let _ = self.quick.send(QuickTask::Unroll { id, file });
     }
 
+    /// Saves the frame of a moment, in milliseconds, as an image in a folder.
+    pub fn extract(&self, file: PathBuf, moment: u32, folder: PathBuf, name: String) {
+        let _ = self.quick.send(QuickTask::Extract {
+            file,
+            moment,
+            folder,
+            name,
+        });
+    }
+
     pub fn dress(&self, id: i32, cutout: Arc<Cutout>, recipe: Recipe) {
         let _ = self.quick.send(QuickTask::Dress { id, cutout, recipe });
     }
@@ -184,6 +204,12 @@ fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
                 News::Recalled(id, recipe, memory.unwrap_or(Memory::Nothing))
             }
             QuickTask::Unroll { id, file } => News::Unrolled(id, attempt(|| Strip::open(&file))),
+            QuickTask::Extract {
+                file,
+                moment,
+                folder,
+                name,
+            } => News::Extracted(name, attempt(|| extract(&file, moment, &folder))),
             QuickTask::Dress { id, cutout, recipe } => {
                 let sticker = attempt(|| cutout.dress(&recipe.style));
                 if let (Some(cache), Ok(sticker)) = (&cache, &sticker) {
@@ -208,6 +234,12 @@ fn recall(cache: &Cache, recipe: &Recipe) -> Memory {
         Some(cutout) => Memory::Cutout(Arc::new(cutout)),
         None => Memory::Nothing,
     }
+}
+
+fn extract(file: &Path, moment: u32, folder: &Path) -> Result<PathBuf> {
+    let film = Film::open(file)?.context("the image is not animated")?;
+    let frame = &film.frames[frame_index(&film.durations(), moment)];
+    keep_new_image(folder, &frame.image)
 }
 
 fn open(file: PathBuf, keep_in: Option<&Path>) -> Result<Opened> {

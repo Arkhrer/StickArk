@@ -87,6 +87,9 @@ impl Cached for FinishedSticker {
     }
 }
 
+/// Below this quality, a person may prefer a shorter animation.
+pub const LOW_QUALITY: usize = 40;
+
 /// How an animation turned out.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct AnimationInfo {

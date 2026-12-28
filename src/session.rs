@@ -5,9 +5,11 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::hash;
@@ -121,6 +123,15 @@ pub fn keep_image(images: &Path, original: &Path) -> Result<PathBuf> {
         write_whole(&copy, &content)?;
     }
     Ok(copy)
+}
+
+/// The same for an image that is not a file yet.
+pub fn keep_new_image(images: &Path, image: &RgbaImage) -> Result<PathBuf> {
+    let mut file = Cursor::new(Vec::new());
+    image.write_to(&mut file, ImageFormat::Png)?;
+    let path = images.join(hash(file.get_ref())).with_extension("png");
+    write_whole(&path, file.get_ref())?;
+    Ok(path)
 }
 
 /// Writes beside the file and then replaces it, so that it is never left

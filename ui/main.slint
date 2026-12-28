@@ -47,6 +47,7 @@ export component MainWindow inherits Window {
     callback use-loop();
     callback use-whole-film();
     callback pause(bool);
+    callback extract-frame();
     callback pack-edited();
     callback save-sticker();
     callback save-pack();
@@ -119,6 +120,7 @@ export component MainWindow inherits Window {
                         step-end(frames) => { root.step-part-end(frames); }
                         use-loop => { root.use-loop(); }
                         use-all => { root.use-whole-film(); }
+                        extract => { root.extract-frame(); }
                         pause(paused) => { root.pause(paused); }
                     }
                 }

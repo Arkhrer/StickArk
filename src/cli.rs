@@ -10,13 +10,10 @@ use clap::Parser;
 use crate::background::Method;
 use crate::engine::Processor;
 use crate::maker::{Maker, Options, Source, Timing};
-use crate::pack::{AnimationInfo, FinishedSticker, PackInfo, write_pack};
+use crate::pack::{AnimationInfo, FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::picture::Treatment;
 use crate::sticker::Style;
 use crate::window;
-
-/// Below this quality, a person may prefer a shorter animation.
-const LOW_QUALITY: usize = 40;
 
 /// Turns images into stickers.
 ///

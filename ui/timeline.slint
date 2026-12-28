@@ -43,6 +43,8 @@ component Film inherits Rectangle {
         background: Palette.control-background;
 
         HorizontalLayout {
+            visible: root.total > 0;
+
             for picture in root.thumbnails: Image {
                 horizontal-stretch: 1;
                 min-width: 0;
@@ -65,6 +67,11 @@ component Film inherits Rectangle {
         }
     }
 
+    if root.total == 0: Text {
+        text: @tr("Opening the animation…");
+        color: Palette.foreground.transparentize(0.35);
+    }
+
     Rectangle {
         x: root.place(root.start);
         y: 4px;
@@ -72,9 +79,10 @@ component Film inherits Rectangle {
         height: parent.height - 8px;
         border-width: 2px;
         border-color: Palette.accent-background;
+        visible: root.total > 0;
     }
 
-    if root.position >= 0: Rectangle {
+    if root.position >= 0 && root.total > 0: Rectangle {
         x: root.place(root.position) - 1px;
         y: 4px;
         width: 2px;
@@ -87,6 +95,7 @@ component Film inherits Rectangle {
         y: 10px;
         height: parent.height - 20px;
         active: root.grip == Grip.start;
+        visible: root.total > 0;
     }
 
     Handle {
@@ -94,6 +103,7 @@ component Film inherits Rectangle {
         y: 10px;
         height: parent.height - 20px;
         active: root.grip == Grip.end;
+        visible: root.total > 0;
     }
 
     area := TouchArea {
@@ -186,6 +196,7 @@ export component Timeline inherits VerticalLayout {
     callback use-loop();
     callback use-all();
     callback pause(bool);
+    callback extract();
 
     spacing: 8px;
 
@@ -226,6 +237,10 @@ export component Timeline inherits VerticalLayout {
         }
 
         Rectangle { }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
 
         Button {
             text: @tr("Best loop");
@@ -238,5 +253,13 @@ export component Timeline inherits VerticalLayout {
             enabled: root.total > 0;
             clicked => { root.use-all(); }
         }
+
+        Button {
+            text: @tr("Make a still sticker of this frame");
+            enabled: root.total > 0;
+            clicked => { root.extract(); }
+        }
+
+        Rectangle { }
     }
 }
