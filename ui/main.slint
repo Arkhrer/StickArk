@@ -42,6 +42,7 @@ export component MainWindow inherits Window {
     in property <bool> pack-ready;
 
     callback add();
+    callback paste();
     callback remove();
     callback select(int);
     callback show-tab(bool);
@@ -85,6 +86,12 @@ export component MainWindow inherits Window {
             activated => { root.add(); }
         }
 
+        // a text field with the focus takes this one first, to paste text
+        KeyBinding {
+            keys: @keys(Control + V);
+            activated => { root.paste(); }
+        }
+
         KeyBinding {
             keys: @keys(Delete);
             activated => { root.remove(); }
@@ -120,7 +127,7 @@ export component MainWindow inherits Window {
                         playing: root.playing;
                         details: root.details;
                         message: root.message != "" ? root.message
-                            : root.selected < 0 ? @tr("Use “Add images” to start")
+                            : root.selected < 0 ? @tr("Use “Add images” or paste with Ctrl+V to start")
                             : "";
                     }
 

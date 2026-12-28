@@ -4,6 +4,9 @@
 //! opens files and draws the effects, so that a change in the outline does not
 //! have to wait for the models. Each one does a single task at a time, and it
 //! is the window that decides which one is next.
+//!
+//! Pasting has a thread of its own, since what was copied comes from another
+//! program, which may take long to answer.
 
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
@@ -17,7 +20,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use image::RgbaImage;
 
 use crate::cache::{self, Cache};
+use crate::clipboard::{self, Copied};
 use crate::engine::{Processor, Report};
+use crate::entry::name_of;
 use crate::film::Film;
 use crate::maker::{Cutout, Maker, Recipe, Source};
 use crate::pack::FinishedSticker;
@@ -66,6 +71,8 @@ pub enum News {
     Unrolled(i32, Result<Strip>),
     /// Where a frame was saved, and the name for its sticker.
     Extracted(String, Result<PathBuf>),
+    /// The images that were copied, each with the name for its sticker.
+    Pasted(Result<Vec<(String, PathBuf)>>),
     Progress(String),
     CutOut(i32, Result<Arc<Cutout>>),
     Dressed {
@@ -98,12 +105,13 @@ pub struct Workers {
     cut: Sender<CutTask>,
     quick: Sender<QuickTask>,
     cancel: Arc<AtomicBool>,
+    tell: Arc<dyn Fn(News) + Send + Sync>,
 }
 
 impl Workers {
     /// Starts the threads. They end when this goes away.
     ///
-    /// `tell` is called from both of them, whenever there is news.
+    /// `tell` is called from all of them, whenever there is news.
     pub fn start(tell: impl Fn(News) + Send + Sync + 'static) -> Self {
         let tell = Arc::new(tell);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -114,8 +122,16 @@ impl Workers {
             let (tell, cancel) = (tell.clone(), cancel.clone());
             move || run_models(cut_tasks, cancel, tell)
         });
-        thread::spawn(move || run_quick_tasks(quick_tasks, tell));
-        Self { cut, quick, cancel }
+        thread::spawn({
+            let tell = tell.clone();
+            move || run_quick_tasks(quick_tasks, tell)
+        });
+        Self {
+            cut,
+            quick,
+            cancel,
+            tell,
+        }
     }
 
     /// Makes a cutout. Wait for its `News::CutOut` before asking for another.
@@ -160,6 +176,13 @@ impl Workers {
             folder,
             name,
         });
+    }
+
+    /// Reads what was copied in another program. An image that is not a file yet
+    /// is saved in the folder.
+    pub fn paste(&self, folder: PathBuf) {
+        let tell = self.tell.clone();
+        thread::spawn(move || tell(News::Pasted(attempt(|| paste(&folder)))));
     }
 
     pub fn dress(&self, id: i32, cutout: Arc<Cutout>, recipe: Recipe) {
@@ -250,6 +273,19 @@ fn extract(file: &Path, moment: u32, folder: &Path) -> Result<PathBuf> {
     let film = Film::open(file)?.context("the image is not animated")?;
     let frame = &film.frames[frame_index(&film.durations(), moment)];
     keep_new_image(folder, &frame.image)
+}
+
+fn paste(folder: &Path) -> Result<Vec<(String, PathBuf)>> {
+    Ok(match clipboard::read()? {
+        Copied::Files(files) => files
+            .into_iter()
+            .map(|file| (name_of(&file), file))
+            .collect(),
+        Copied::Image(image) => {
+            let file = keep_new_image(folder, &image).context("could not keep the image")?;
+            vec![("Pasted image".to_string(), file)]
+        }
+    })
 }
 
 fn open(file: PathBuf, keep_in: Option<&Path>) -> Result<Opened> {

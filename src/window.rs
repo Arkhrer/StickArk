@@ -44,6 +44,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
         let app = app.clone();
         move || change(&mut app.borrow_mut())
     };
+    window.on_paste(action(App::paste));
     window.on_remove(action(App::remove));
     window.on_edited(action(App::apply_choices));
     window.on_use_options_on_all(action(App::use_options_on_all));
@@ -290,16 +291,30 @@ impl App {
     }
 
     fn add(&mut self, files: &[PathBuf]) {
-        let files = files.iter().enumerate();
-        self.to_open.extend(files.map(|(index, file)| Pending {
-            image: PendingImage::New {
-                file: file.clone(),
-                name: name_of(file),
-            },
-            select: index == 0,
-        }));
+        self.open_soon(files.iter().map(|file| (name_of(file), file.clone())));
         self.give_work();
         self.show_selected();
+    }
+
+    /// Puts new images in the queue, each with the name for its sticker.
+    fn open_soon(&mut self, images: impl IntoIterator<Item = (String, PathBuf)>) {
+        let images = images.into_iter().enumerate();
+        self.to_open
+            .extend(images.map(|(index, (name, file))| Pending {
+                image: PendingImage::New { file, name },
+                select: index == 0,
+            }));
+    }
+
+    /// Adds what was copied in another program.
+    fn paste(&mut self) {
+        self.workers.paste(self.folder_for_images());
+    }
+
+    /// Where to put an image that is not a file yet.
+    fn folder_for_images(&self) -> PathBuf {
+        let storage = self.storage.as_ref();
+        storage.map_or_else(std::env::temp_dir, Storage::images)
     }
 
     /// Brings back the last session.
@@ -703,8 +718,7 @@ impl App {
             None => strip.part(&sticker.recipe.options.timing).0,
         };
         let name = format!("{} {}", sticker.name, strip.frame_at(moment) + 1);
-        let storage = self.storage.as_ref();
-        let folder = storage.map_or_else(std::env::temp_dir, Storage::images);
+        let folder = self.folder_for_images();
         self.workers
             .extract(sticker.file.clone(), moment, folder, name);
     }
@@ -840,11 +854,13 @@ impl App {
                     self.show_film(strip.as_deref());
                     self.unrolled = Some(Unrolled { id, strip });
                 }
-                News::Extracted(name, Ok(file)) => self.to_open.push_back(Pending {
-                    image: PendingImage::New { file, name },
-                    select: true,
-                }),
+                News::Extracted(name, Ok(file)) => self.open_soon([(name, file)]),
                 News::Extracted(_, Err(error)) => self.notice = format!("{error:#}"),
+                News::Pasted(Ok(images)) => {
+                    self.notice.clear();
+                    self.open_soon(images);
+                }
+                News::Pasted(Err(error)) => self.notice = format!("{error:#}"),
                 News::CutOut(id, cutout) => {
                     let cancelled = self.workers.is_cancelled();
                     self.cutting = None;
