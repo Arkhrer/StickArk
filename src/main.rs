@@ -4,6 +4,7 @@ mod cli;
 mod distance;
 mod edge_colors;
 mod engine;
+mod entry;
 mod film;
 mod fit;
 mod fringes;
