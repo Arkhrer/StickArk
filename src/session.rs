@@ -16,6 +16,7 @@ use crate::cache::hash;
 use crate::correction::Correction;
 use crate::maker::Options;
 use crate::sticker::Style;
+use crate::window::Look;
 
 const SESSION: &str = "session.json";
 const BROKEN: &str = "session.broken.json";
@@ -26,6 +27,8 @@ pub struct Session {
     /// The still pack and the animated one.
     pub titles: [String; 2],
     pub author: String,
+    /// The theme of the window.
+    pub look: Look,
     pub stickers: Vec<SavedSticker>,
 }
 
@@ -188,6 +191,7 @@ mod tests {
 
         let mut session = Session {
             author: "Ark".to_string(),
+            look: Look::NothingNeutro,
             stickers: vec![saved("images/cat.png".into())],
             ..Session::default()
         };
@@ -212,6 +216,7 @@ mod tests {
     fn old_files_may_have_fewer_fields() {
         let text = r#"{"stickers": [{"image": "a.png", "name": "a", "style": {"line": 5}}]}"#;
         let session: Session = serde_json::from_str(text).unwrap();
+        assert_eq!(session.look, Look::Standard);
         assert_eq!(session.stickers[0].style.line, 5);
         assert_eq!(session.stickers[0].style.outline, Style::default().outline);
         assert_eq!(session.stickers[0].options, Options::default());

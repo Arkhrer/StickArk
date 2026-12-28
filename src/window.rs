@@ -50,6 +50,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_use_options_on_all(action(App::use_options_on_all));
     window.on_use_style_on_all(action(App::use_style_on_all));
     window.on_reset_style(action(App::reset_style));
+    window.on_theme_chosen(action(App::read_look));
     window.on_pack_edited(action(App::read_pack_names));
     window.on_news_arrived(action(App::read_news));
     window.on_next_frame(action(App::play_next_frame));
@@ -214,6 +215,8 @@ struct App {
     /// One title for the still pack and another for the animated one.
     titles: [String; 2],
     author: String,
+    /// The theme of the window.
+    look: Look,
     notice: String,
     playing: Option<Playing>,
     paused: bool,
@@ -268,6 +271,7 @@ impl App {
             selected: None,
             titles: Default::default(),
             author: String::new(),
+            look: Look::default(),
             notice: String::new(),
             playing: None,
             paused: false,
@@ -331,6 +335,10 @@ impl App {
         };
         self.titles = session.titles.clone();
         self.author = session.author.clone();
+        self.look = session.look;
+        if let Some(window) = self.window.upgrade() {
+            window.global::<Theme>().invoke_use(self.look);
+        }
         let stickers = session.stickers.iter().enumerate();
         self.to_open
             .extend(stickers.map(|(index, sticker)| Pending {
@@ -359,6 +367,7 @@ impl App {
         Session {
             titles: self.titles.clone(),
             author: self.author.clone(),
+            look: self.look,
             stickers: opened.chain(pending).collect(),
         }
     }
@@ -508,6 +517,14 @@ impl App {
         }
         self.notice.clear();
         self.show_pack();
+    }
+
+    /// Remembers the theme that was chosen. The window has already changed.
+    fn read_look(&mut self) {
+        if let Some(window) = self.window.upgrade() {
+            self.look = window.global::<Theme>().get_look();
+        }
+        self.save_session_soon();
     }
 
     fn say(&mut self, notice: String) {

@@ -1,6 +1,8 @@
 import { Palette } from "std-widgets.slint";
 import { Neutro } from "neutro.slint";
 
+@rust-attr(derive(serde::Deserialize, serde::Serialize))
+@rust-attr(serde(rename_all = "kebab-case"))
 export enum Look { standard, nothing-neutro }
 
 /// How the window looks: the colors by what they are for, and the fonts.

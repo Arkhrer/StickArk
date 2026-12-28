@@ -1,5 +1,5 @@
 import { Button, CheckBox, ComboBox, ScrollArea, Slider } from "controls.slint";
-import { Theme } from "theme.slint";
+import { Look, Theme } from "theme.slint";
 
 /// What a person can choose about a sticker.
 export struct Choices {
@@ -68,6 +68,7 @@ export component OptionsPanel inherits ScrollArea {
     callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
+    callback theme-chosen();
 
     VerticalLayout {
         padding-right: 14px;
@@ -167,6 +168,20 @@ export component OptionsPanel inherits ScrollArea {
             text: @tr("Reset the style");
             enabled: root.enabled;
             clicked => { root.reset-style(); }
+        }
+
+        Rectangle { height: 6px; }
+
+        Heading { title: @tr("Window"); }
+
+        ComboBox {
+            label: @tr("Theme");
+            model: [@tr("Standard theme"), "Nothing Neutro"];
+            current-index: Theme.neutro ? 1 : 0;
+            selected => {
+                Theme.use(self.current-index == 1 ? Look.nothing-neutro : Look.standard);
+                root.theme-chosen();
+            }
         }
     }
 }

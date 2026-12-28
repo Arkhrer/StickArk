@@ -6,7 +6,9 @@ import { Preview } from "preview.slint";
 import { SavingBar } from "saving.slint";
 import { Brush, Editor, Spot } from "editor.slint";
 import { Timeline } from "timeline.slint";
-import { Theme } from "theme.slint";
+import { Look, Theme } from "theme.slint";
+
+export { Look, Theme }
 
 export component MainWindow inherits Window {
     in property <[Item]> items;
@@ -52,6 +54,7 @@ export component MainWindow inherits Window {
     callback use-options-on-all();
     callback use-style-on-all();
     callback reset-style();
+    callback theme-chosen();
     callback part-grabbed();
     callback part-start-moved(float);
     callback part-end-moved(float);
@@ -195,6 +198,7 @@ export component MainWindow inherits Window {
                     use-options-on-all => { root.use-options-on-all(); }
                     use-style-on-all => { root.use-style-on-all(); }
                     reset-style => { root.reset-style(); }
+                    theme-chosen => { root.theme-chosen(); }
                 }
             }
 
