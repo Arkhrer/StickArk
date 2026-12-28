@@ -9,7 +9,9 @@ use clap::Parser;
 
 use crate::background::Method;
 use crate::color::{Rgb, read_color};
+use crate::discord::{convert, file_names};
 use crate::engine::Processor;
+use crate::entry::name_of;
 use crate::maker::{Maker, Options, Source, Timing};
 use crate::pack::{AnimationInfo, FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
 use crate::picture::Treatment;
@@ -21,7 +23,8 @@ use crate::window;
 /// Turns images into stickers.
 ///
 /// With one image or GIF, saves one sticker. To make a pack for the phone, give
-/// several of them and an output that ends in .wastickers.
+/// several of them and an output that ends in .wastickers. For Discord, use
+/// --discord and an output that ends in .png, or a folder.
 #[derive(Parser)]
 #[command(
     version,
@@ -36,6 +39,10 @@ struct Args {
     /// Open the window with these images. Without any file, it opens empty
     #[arg(long)]
     window: bool,
+    /// Save for Discord: smaller images, always in .png, with at most 5 seconds.
+    /// The output can be a folder, for one or more images
+    #[arg(long)]
+    discord: bool,
     /// Name of the pack [default: the name of the output file]
     #[arg(long)]
     title: Option<String>,
@@ -107,6 +114,8 @@ pub fn run() -> Result<()> {
         bail!("give at least one image and, last, where to save");
     };
     match extension(output).as_str() {
+        "png" | "" if args.discord => save_for_discord(&args, inputs, output),
+        _ if args.discord => bail!("with --discord, the output must be a .png or a folder"),
         "wastickers" => save_pack(&args, inputs, output),
         "webp" | "png" => save_sticker(&args, inputs, output),
         _ => bail!("the output must end in .webp, .png or .wastickers"),
@@ -131,6 +140,40 @@ fn save_sticker(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
         sticker.image.save(output).map_err(anyhow::Error::from)
     };
     result.with_context(|| format!("could not save {}", output.display()))
+}
+
+fn save_for_discord(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {
+    let to_folder = extension(output).is_empty();
+    ensure!(
+        to_folder || inputs.len() == 1,
+        "several images need a folder as the output"
+    );
+    let sources: Vec<Source> = inputs
+        .iter()
+        .map(|input| Source::open(input))
+        .collect::<Result<_>>()?;
+    let stickers = make(args, sources)?;
+    let files: Vec<PathBuf> = if to_folder {
+        fs::create_dir_all(output)
+            .with_context(|| format!("could not create {}", output.display()))?;
+        let names: Vec<String> = inputs.iter().map(|input| name_of(input)).collect();
+        let names = file_names(names.iter().map(String::as_str));
+        names.iter().map(|name| output.join(name)).collect()
+    } else {
+        vec![output.to_path_buf()]
+    };
+    for (sticker, file) in stickers.iter().zip(files) {
+        let converted = convert(sticker)?;
+        if converted.shortened {
+            println!(
+                "{}: only the first 5 seconds, the most Discord accepts",
+                file.display()
+            );
+        }
+        fs::write(&file, converted.file)
+            .with_context(|| format!("could not save {}", file.display()))?;
+    }
+    Ok(())
 }
 
 fn save_pack(args: &Args, inputs: &[PathBuf], output: &Path) -> Result<()> {

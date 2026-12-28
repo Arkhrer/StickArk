@@ -54,7 +54,7 @@ pub fn encode_to_fit(images: &[RgbaImage], shots: &[Shot], limit: usize) -> Opti
 }
 
 /// The shots as they came, and then with fewer and fewer frames.
-fn plans(shots: &[Shot]) -> Vec<Vec<Shot>> {
+pub fn plans(shots: &[Shot]) -> Vec<Vec<Shot>> {
     let mut plans = vec![shots.to_vec()];
     for rate in RATES {
         let plan = resample(shots, rate);

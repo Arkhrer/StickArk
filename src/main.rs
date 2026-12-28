@@ -1,4 +1,3 @@
-#[cfg_attr(not(test), expect(dead_code))] // for now, only the tests use it
 mod apng;
 mod background;
 mod cache;
@@ -7,6 +6,7 @@ mod cli;
 mod clipboard;
 mod color;
 mod correction;
+mod discord;
 mod distance;
 mod edge_colors;
 mod engine;

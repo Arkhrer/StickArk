@@ -384,6 +384,9 @@ msgstr "não coube em 500 KB; escolha um trecho mais curto"
 msgid "it does not fit in 100 KB"
 msgstr "não coube em 100 KB"
 
+msgid "the animation does not fit in 512 KB"
+msgstr "a animação não cabe em 512 KB"
+
 msgid "the icon does not fit in 50 KB"
 msgstr "o ícone não coube em 50 KB"
 
