@@ -1,10 +1,12 @@
-import { Button, VerticalBox } from "std-widgets.slint";
+import { VerticalBox } from "std-widgets.slint";
+import { Button } from "controls.slint";
 import { Item, Status, StickerList } from "list.slint";
 import { Choices, OptionsPanel } from "options.slint";
 import { Preview } from "preview.slint";
 import { SavingBar } from "saving.slint";
 import { Brush, Editor, Spot } from "editor.slint";
 import { Timeline } from "timeline.slint";
+import { Theme } from "theme.slint";
 
 export component MainWindow inherits Window {
     in property <[Item]> items;
@@ -78,6 +80,8 @@ export component MainWindow inherits Window {
     title: "StickArk";
     preferred-width: 1100px;
     preferred-height: 720px;
+    background: Theme.background;
+    default-font-family: Theme.font;
     forward-focus: shortcuts;
 
     shortcuts := FocusScope {

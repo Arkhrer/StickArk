@@ -1,4 +1,4 @@
-import { Button } from "std-widgets.slint";
+import { Button } from "controls.slint";
 import { Theme } from "theme.slint";
 
 enum Grip { none, start, end, middle }
@@ -213,14 +213,14 @@ component Moment inherits HorizontalLayout {
 
     Button {
         text: "‹";
-        accessible-label: @tr("{}: one frame back", root.label);
+        label: @tr("{}: one frame back", root.label);
         enabled: root.enabled;
         clicked => { root.step(-1); }
     }
 
     Button {
         text: "›";
-        accessible-label: @tr("{}: one frame forward", root.label);
+        label: @tr("{}: one frame forward", root.label);
         enabled: root.enabled;
         clicked => { root.step(1); }
     }

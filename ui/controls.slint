@@ -1,0 +1,181 @@
+//! The controls of the window. Each one is drawn by the theme in use: the ones
+//! that come with Slint, or the ones of Nothing Neutro.
+
+import {
+    Button as StandardButton,
+    CheckBox as StandardCheckBox,
+    ComboBox as StandardComboBox,
+    LineEdit as StandardLineEdit,
+    ScrollView,
+    Slider as StandardSlider,
+} from "std-widgets.slint";
+import {
+    NeutroButton,
+    NeutroCheckBox,
+    NeutroComboBox,
+    NeutroLineEdit,
+    NeutroScrollBar,
+    NeutroSlider,
+} from "neutro.slint";
+import { Theme } from "theme.slint";
+
+export component Button inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> label: root.text; // for screen readers
+    in property <bool> primary; // the main action of its place
+    in property <bool> selected; // the current one among some choices
+    in property <bool> checkable;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback clicked();
+
+    if !Theme.neutro: StandardButton {
+        text: root.text;
+        accessible-label: root.label;
+        primary: root.primary || root.selected;
+        checkable: root.checkable;
+        enabled: root.enabled;
+        checked <=> root.checked;
+        clicked => { root.clicked(); }
+    }
+
+    // here the main action looks like the others: red is only for what is on
+    if Theme.neutro: NeutroButton {
+        text: root.text;
+        label: root.label;
+        selected: root.selected;
+        checkable: root.checkable;
+        enabled: root.enabled;
+        checked <=> root.checked;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CheckBox inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled();
+
+    if !Theme.neutro: StandardCheckBox {
+        text: root.text;
+        enabled: root.enabled;
+        checked <=> root.checked;
+        toggled => { root.toggled(); }
+    }
+
+    if Theme.neutro: NeutroCheckBox {
+        text: root.text;
+        enabled: root.enabled;
+        checked <=> root.checked;
+        toggled => { root.toggled(); }
+    }
+}
+
+export component Slider inherits HorizontalLayout {
+    in property <string> label;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <bool> enabled: true;
+    in-out property <float> value;
+    callback changed();
+
+    if !Theme.neutro: StandardSlider {
+        accessible-label: root.label;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        enabled: root.enabled;
+        value <=> root.value;
+        changed => { root.changed(); }
+    }
+
+    if Theme.neutro: NeutroSlider {
+        label: root.label;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        enabled: root.enabled;
+        value <=> root.value;
+        changed => { root.changed(); }
+    }
+}
+
+export component ComboBox inherits HorizontalLayout {
+    in property <string> label;
+    in property <[string]> model;
+    in property <bool> enabled: true;
+    in-out property <int> current-index;
+    callback selected();
+
+    if !Theme.neutro: StandardComboBox {
+        accessible-label: root.label;
+        model: root.model;
+        enabled: root.enabled;
+        current-index <=> root.current-index;
+        selected => { root.selected(); }
+    }
+
+    if Theme.neutro: NeutroComboBox {
+        label: root.label;
+        model: root.model;
+        enabled: root.enabled;
+        current-index <=> root.current-index;
+        selected => { root.selected(); }
+    }
+}
+
+export component LineEdit inherits HorizontalLayout {
+    in property <string> placeholder-text;
+    in-out property <string> text;
+    callback edited();
+
+    if !Theme.neutro: StandardLineEdit {
+        placeholder-text: root.placeholder-text;
+        text <=> root.text;
+        edited => { root.edited(); }
+    }
+
+    if Theme.neutro: NeutroLineEdit {
+        placeholder-text: root.placeholder-text;
+        text <=> root.text;
+        edited => { root.edited(); }
+    }
+}
+
+/// The scroll bar of the theme, for what scrolls by itself. The standard one
+/// is part of the views of Slint, so there is nothing to draw for it.
+export component ThemeScrollBar inherits Rectangle {
+    in property <length> page;
+    in property <length> total;
+    in-out property <length> position;
+    out property <bool> needed: root.total > root.page + 0.5px;
+
+    width: 8px;
+
+    if Theme.neutro && root.needed: NeutroScrollBar {
+        page: root.page;
+        total: root.total;
+        position <=> root.position;
+        height: 100%;
+    }
+}
+
+export component ScrollArea inherits Rectangle {
+    view := ScrollView {
+        width: 100%;
+        height: 100%;
+        vertical-scrollbar-policy: Theme.scroll-bars;
+
+        @children
+    }
+
+    ThemeScrollBar {
+        x: parent.width - self.width;
+        height: 100%;
+        page: view.visible-height;
+        total: view.content-height;
+        position <=> view.content-y;
+    }
+}

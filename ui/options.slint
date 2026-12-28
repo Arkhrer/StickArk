@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, ScrollView, Slider } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, ScrollArea, Slider } from "controls.slint";
 import { Theme } from "theme.slint";
 
 /// What a person can choose about a sticker.
@@ -17,8 +17,14 @@ export struct Choices {
 }
 
 component Heading inherits Text {
-    color: Theme.foreground;
-    font-weight: 600;
+    in property <string> title;
+
+    text: Theme.neutro ? root.title.to-uppercase() : root.title;
+    color: Theme.neutro ? Theme.secondary : Theme.foreground;
+    font-family: Theme.number-font;
+    font-size: Theme.neutro ? 11px : 1rem;
+    font-weight: Theme.neutro ? 400 : 600;
+    letter-spacing: Theme.neutro ? 1.3px : 0px;
 }
 
 component Pixels inherits VerticalLayout {
@@ -40,6 +46,7 @@ component Pixels inherits VerticalLayout {
         Text {
             text: root.value == 0 ? @tr("none") : @tr("{} px", root.value);
             color: Theme.secondary;
+            font-family: Theme.number-font;
         }
     }
 
@@ -48,12 +55,13 @@ component Pixels inherits VerticalLayout {
         enabled: root.enabled;
         step: 1;
         value <=> root.value;
-        accessible-label: root.label;
+        label: root.label;
         changed => { root.edited(); }
     }
 }
 
-export component OptionsPanel inherits ScrollView {
+export component OptionsPanel inherits ScrollArea {
+    in property <bool> enabled;
     in property <bool> has-background; // or the image came without one
     in-out property <Choices> choices;
     callback edited();
@@ -66,7 +74,7 @@ export component OptionsPanel inherits ScrollView {
         spacing: 10px;
         alignment: start;
 
-        Heading { text: @tr("Image"); }
+        Heading { title: @tr("Image"); }
 
         CheckBox {
             text: @tr("Remove the background");
@@ -77,7 +85,7 @@ export component OptionsPanel inherits ScrollView {
 
         ComboBox {
             enabled: root.enabled && root.has-background && root.choices.remove-background;
-            accessible-label: @tr("Cutout model");
+            label: @tr("Cutout model");
             model: [
                 @tr("BEN3 (general)"),
                 @tr("BiRefNet (general, heavier)"),
@@ -124,7 +132,7 @@ export component OptionsPanel inherits ScrollView {
 
         Rectangle { height: 6px; }
 
-        Heading { text: @tr("Style"); }
+        Heading { title: @tr("Style"); }
 
         Pixels {
             label: @tr("Black line");

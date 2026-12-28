@@ -1,20 +1,44 @@
 import { Palette } from "std-widgets.slint";
+import { Neutro } from "neutro.slint";
 
-/// The colors of the window, by what they are for.
+export enum Look { standard, nothing-neutro }
+
+/// How the window looks: the colors by what they are for, and the fonts.
 export global Theme {
-    out property <brush> background: Palette.background;
-    out property <brush> foreground: Palette.foreground;
-    out property <brush> secondary: Palette.foreground.transparentize(0.35); // less important text
-    out property <brush> control: Palette.control-background;
-    out property <brush> border: Palette.border;
+    out property <Look> look: Look.standard;
+    out property <bool> neutro: root.look == Look.nothing-neutro;
+
+    out property <brush> background: root.neutro ? Neutro.base : Palette.background;
+    out property <brush> raised: root.neutro ? Neutro.raised : Palette.background; // over an image
+    out property <brush> foreground: root.neutro ? Neutro.foreground : Palette.foreground;
+    out property <brush> secondary: root.neutro ? Neutro.secondary // less important text
+        : Palette.foreground.transparentize(0.35);
+    out property <brush> control: root.neutro ? Neutro.control : Palette.control-background;
+    out property <brush> border: root.neutro ? Neutro.strong-line : Palette.border;
 
     // what is selected, and the text over it
-    out property <brush> selection: Palette.accent-background;
-    out property <brush> on-selection: Palette.accent-foreground;
+    out property <brush> selection: root.neutro ? Neutro.selected : Palette.accent-background;
+    out property <brush> on-selection: root.neutro ? Neutro.on-selected : Palette.accent-foreground;
     // thin things that are active, like the ends of the chosen part
-    out property <brush> active: Palette.accent-background;
+    out property <brush> active: root.neutro ? Neutro.active : Palette.accent-background;
+    // an item under the mouse
+    out property <brush> hover: root.neutro ? transparent : Palette.control-background;
+    out property <brush> hover-border: root.neutro ? Neutro.active : transparent;
 
     // the brush
-    out property <color> bring-back: #1f9d55;
-    out property <color> erase: #d64545;
+    out property <color> bring-back: root.neutro ? Neutro.positive : #1f9d55;
+    out property <color> erase: root.neutro ? Neutro.active : #d64545;
+
+    // an empty name is the font of the system
+    out property <string> font: root.neutro ? "Geist" : "";
+    out property <string> number-font: root.neutro ? "Geist Mono" : "";
+
+    out property <ScrollBarPolicy> scroll-bars: root.neutro ? ScrollBarPolicy.always-off
+        : ScrollBarPolicy.as-needed;
+
+    public function use(look: Look) {
+        root.look = look;
+        // the menus always come from Slint, and this theme is dark
+        Palette.color-scheme = root.neutro ? ColorScheme.dark : ColorScheme.unknown;
+    }
 }

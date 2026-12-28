@@ -1,4 +1,4 @@
-import { Button, CheckBox, Slider } from "std-widgets.slint";
+import { Button, CheckBox, Slider } from "controls.slint";
 import { Theme } from "theme.slint";
 
 /// How a stroke begins. The position and the size are in pixels of the picture.
@@ -252,13 +252,13 @@ export component Editor inherits VerticalLayout {
 
         Button {
             text: @tr("Bring back");
-            primary: root.keep;
+            selected: root.keep;
             clicked => { root.keep = true; }
         }
 
         Button {
             text: @tr("Erase");
-            primary: !root.keep;
+            selected: !root.keep;
             clicked => { root.keep = false; }
         }
 
@@ -278,7 +278,7 @@ export component Editor inherits VerticalLayout {
             minimum: 4;
             maximum: 200;
             value <=> root.size;
-            accessible-label: @tr("Size of the brush");
+            label: @tr("Size of the brush");
         }
     }
 
