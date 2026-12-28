@@ -91,10 +91,6 @@ component Board inherits Rectangle {
                 root.done();
                 return accept;
             }
-            if (event.modifiers.control && event.text == "z") {
-                root.undo();
-                return accept;
-            }
             return reject;
         }
     }
