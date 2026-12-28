@@ -25,7 +25,7 @@ pub fn encode_within(image: &RgbaImage, limit: usize) -> Option<Vec<u8>> {
 }
 
 /// `quality` goes from 0 to 100. Returns `None` if libwebp refuses the image.
-fn encode(image: &RgbaImage, quality: f32) -> Option<Vec<u8>> {
+pub fn encode(image: &RgbaImage, quality: f32) -> Option<Vec<u8>> {
     let width = i32::try_from(image.width()).ok()?;
     let height = i32::try_from(image.height()).ok()?;
     let row_length = width.checked_mul(4)?; // bytes: red, green, blue, alpha

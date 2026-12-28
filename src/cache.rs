@@ -89,7 +89,7 @@ impl Cache {
             if total <= self.limit {
                 break;
             }
-            fs::remove_file(path)?;
+            let _ = fs::remove_file(path); // another thread may have done it
             total -= size;
         }
         Ok(())

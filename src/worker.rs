@@ -151,9 +151,9 @@ fn run_models(
         }
     });
     let cache = Cache::open();
-    let mut maker = Maker::new(Processor::GraphicsCard, report);
+    let mut maker = Maker::new(Processor::GraphicsCard, report).with_cache(Cache::open());
     for CutTask { id, file, recipe } in tasks {
-        let cutout = attempt(|| maker.cut_out(Source::open(&file)?, &recipe.options));
+        let cutout = attempt(|| maker.cut_out(Source::open(&file)?, &recipe));
         if let (Some(cache), Ok(cutout)) = (&cache, &cutout) {
             cache.store(&recipe.cutout_key(), cutout);
         }

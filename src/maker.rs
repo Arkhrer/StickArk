@@ -1,15 +1,16 @@
 //! Makes stickers from start to finish, in two steps: the cutout, which takes
 //! seconds because of the AI models, and the effects, which are fast.
 
+use std::io::Cursor;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
-use image::{RgbaImage, imageops};
+use image::{GrayImage, ImageFormat, Luma, RgbaImage, imageops};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{self, Cached, Parts};
+use crate::cache::{self, Cache, Cached, Parts};
 use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
 use crate::engine::{Engine, Processor, Report};
 use crate::film::Film;
@@ -23,6 +24,7 @@ use crate::prepare::{STICKER_SIZE, content_bounds, join_bounds};
 use crate::steady::steady;
 use crate::sticker::{Style, draw};
 use crate::timing::{Shot, cut, find_loop, resample};
+use crate::webp;
 
 /// WhatsApp refuses animations longer than this, in milliseconds,
 const MAX_LENGTH: u32 = 10_000;
@@ -79,6 +81,10 @@ pub struct Recipe {
 impl Recipe {
     pub fn cutout_key(&self) -> String {
         cache::key(&(&self.image, &self.options))
+    }
+
+    fn frame_key(&self, frame: usize, size: u32) -> String {
+        frame_key(&self.image, &self.options.treatment, frame, size)
     }
 
     pub fn sticker_key(&self) -> String {
@@ -214,6 +220,49 @@ impl Cached for Cutout {
     }
 }
 
+/// What the models answered for one image: the original colors, background
+/// included, and the transparency. This is what takes the longest to make, and
+/// the choice of another part of the same animation uses most of it again.
+struct RawCutout(RgbaImage);
+
+const COLORS: &str = "colors.webp";
+const ALPHA: &str = "alpha.png";
+const COLORS_QUALITY: f32 = 95.0;
+
+impl Cached for RawCutout {
+    fn to_parts(&self) -> Result<Parts> {
+        // apart, because libwebp erases the colors of what is transparent
+        let mut colors = self.0.clone();
+        colors.pixels_mut().for_each(|pixel| pixel[3] = 255);
+        let alpha = GrayImage::from_fn(colors.width(), colors.height(), |x, y| {
+            Luma([self.0.get_pixel(x, y)[3]])
+        });
+        let colors = webp::encode(&colors, COLORS_QUALITY).context("libwebp refused it")?;
+        let mut file = Cursor::new(Vec::new());
+        alpha.write_to(&mut file, ImageFormat::Png)?;
+        Ok([
+            (COLORS.to_string(), colors),
+            (ALPHA.to_string(), file.into_inner()),
+        ]
+        .into())
+    }
+
+    fn from_parts(parts: Parts) -> Result<Self> {
+        let part = |name: &str| parts.get(name).context("incomplete");
+        let mut image = image::load_from_memory(part(COLORS)?)?.into_rgba8();
+        let alpha = image::load_from_memory(part(ALPHA)?)?.into_luma8();
+        ensure!(image.dimensions() == alpha.dimensions(), "sizes differ");
+        for (pixel, alpha) in image.pixels_mut().zip(alpha.pixels()) {
+            pixel[3] = alpha[0];
+        }
+        Ok(Self(image))
+    }
+}
+
+fn frame_key(image: &str, treatment: &Treatment, frame: usize, size: u32) -> String {
+    cache::key(&(image, treatment, frame, size))
+}
+
 fn frame_name(index: usize) -> String {
     format!("{index:04}.png")
 }
@@ -232,6 +281,7 @@ pub struct Maker {
     processor: Processor,
     report: Report,
     engine: Option<Engine>, // started only if an image needs it
+    cache: Option<Cache>,
 }
 
 impl Maker {
@@ -240,7 +290,14 @@ impl Maker {
             processor,
             report,
             engine: None,
+            cache: None,
         }
+    }
+
+    /// Makes `cut_out` remember what went through the models.
+    pub fn with_cache(mut self, cache: Option<Cache>) -> Self {
+        self.cache = cache;
+        self
     }
 
     /// Makes one sticker from each source, in the same order.
@@ -275,7 +332,7 @@ impl Maker {
         films
             .into_iter()
             .map(|(name, film)| {
-                self.cut_film(film, options)
+                self.cut_film(film, options, None)
                     .and_then(|cutout| cutout.dress(style))
                     .with_context(|| failure(&name))
             })
@@ -283,13 +340,24 @@ impl Maker {
     }
 
     /// The slow step, for a single source.
-    pub fn cut_out(&mut self, source: Source, options: &Options) -> Result<Cutout> {
+    pub fn cut_out(&mut self, source: Source, recipe: &Recipe) -> Result<Cutout> {
+        let options = &recipe.options;
         match source.content {
-            Content::Animated(film) => self.cut_film(film, options),
-            Content::Still(image) => self
-                .cut_images(vec![image], options)?
-                .pop()
-                .context("the image is missing"),
+            Content::Animated(film) => self.cut_film(film, options, Some(&recipe.image)),
+            Content::Still(image) => {
+                let had_background = !is_cutout(&image);
+                let image = if had_background || options.treatment.improves(&image) {
+                    let key = recipe.frame_key(0, STILL_SIZE);
+                    self.through_models(vec![image], &[key], &options.treatment, STILL_SIZE)?
+                        .remove(0)
+                } else {
+                    image
+                };
+                Ok(Cutout {
+                    frames: vec![finish_image(image, had_background, options)],
+                    movement: None,
+                })
+            }
         }
     }
 
@@ -317,7 +385,51 @@ impl Maker {
             .collect())
     }
 
-    fn cut_film(&mut self, film: Film, options: &Options) -> Result<Cutout> {
+    /// Passes images through the models, or gets from the cache the ones that
+    /// already did it. `keys` identifies them there; without a cache, it may be
+    /// empty. All images must be alike, with or without a background.
+    fn through_models(
+        &mut self,
+        mut images: Vec<RgbaImage>,
+        keys: &[String],
+        treatment: &Treatment,
+        max_size: u32,
+    ) -> Result<Vec<RgbaImage>> {
+        let had_background = !is_cutout(&images[0]);
+        let mut unknown = vec![true; images.len()];
+        if let Some(cache) = &self.cache {
+            let known: Vec<Option<RawCutout>> =
+                keys.par_iter().map(|key| cache.load(key)).collect();
+            for (index, known) in known.into_iter().enumerate() {
+                if let Some(RawCutout(image)) = known {
+                    images[index] = image;
+                    unknown[index] = false;
+                }
+            }
+        }
+        replace_marked(&mut images, &unknown, |images| {
+            let engine = self.engine()?;
+            if had_background {
+                cut_out(engine, images, treatment, max_size)
+            } else {
+                improve_cutouts(engine, &images, treatment, max_size)
+            }
+        })?;
+        let Some(cache) = &self.cache else {
+            return Ok(images);
+        };
+        let images = images.into_par_iter().enumerate().map(|(index, image)| {
+            let raw = RawCutout(image);
+            if let (true, Some(key)) = (unknown[index], keys.get(index)) {
+                cache.store(key, &raw);
+            }
+            raw.0
+        });
+        Ok(images.collect())
+    }
+
+    /// `image` identifies the film in the cache, if it is to be used.
+    fn cut_film(&mut self, film: Film, options: &Options, image: Option<&str>) -> Result<Cutout> {
         let (start, end) = choose_part(&film, &options.timing);
         let shots = resample(&cut(&film.durations(), start, end), options.timing.rate);
         ensure!(shots.len() > 1, "the chosen part has a single frame");
@@ -331,10 +443,15 @@ impl Maker {
 
         let treatment = &options.treatment;
         let had_background = !is_cutout(&frames[0]);
-        let frames = if had_background {
-            cut_out(self.engine()?, frames, treatment, FRAME_SIZE)?
-        } else if treatment.improves(&frames[0]) {
-            improve_cutouts(self.engine()?, &frames, treatment, FRAME_SIZE)?
+        let frames = if had_background || treatment.improves(&frames[0]) {
+            let keys: Vec<String> = image
+                .iter()
+                .flat_map(|image| {
+                    let key = |shot: &Shot| frame_key(image, treatment, shot.frame, FRAME_SIZE);
+                    shots.iter().map(key)
+                })
+                .collect();
+            self.through_models(frames, &keys, treatment, FRAME_SIZE)?
         } else if treatment.clean_colors {
             frames.par_iter().map(clean_fringes).collect()
         } else {
@@ -538,6 +655,18 @@ mod tests {
 
         assert_eq!(copy.frames, cutout.frames);
         assert_eq!(copy.movement.unwrap().shots, cutout.movement.unwrap().shots);
+    }
+
+    #[test]
+    fn raw_cutouts_keep_the_hidden_colors() {
+        let raw = RawCutout(square(70));
+        let copy = RawCutout::from_parts(raw.to_parts().unwrap()).unwrap();
+
+        let close = |a: u8, b: u8| a.abs_diff(b) <= 6;
+        for (before, after) in raw.0.pixels().zip(copy.0.pixels()) {
+            assert_eq!(before[3], after[3]);
+            assert!((0..3).all(|channel| close(before[channel], after[channel])));
+        }
     }
 
     #[test]
