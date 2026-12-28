@@ -22,6 +22,9 @@ export component MainWindow inherits Window {
     in property <float> film-length; // 0 while it is being opened
     in property <float> part-start;
     in property <float> part-end;
+    in property <int> part-first-frame;
+    in property <int> part-last-frame;
+    in property <[float]> film-marks;
     in property <float> position: -1;
     in property <bool> paused;
     in-out property <string> pack-title;
@@ -45,6 +48,7 @@ export component MainWindow inherits Window {
     callback part-released();
     callback step-part-start(int);
     callback step-part-end(int);
+    callback step-part(int);
     callback use-loop();
     callback use-whole-film();
     callback pause(bool);
@@ -111,6 +115,9 @@ export component MainWindow inherits Window {
                         total: root.film-length;
                         start: root.part-start;
                         end: root.part-end;
+                        first-frame: root.part-first-frame;
+                        last-frame: root.part-last-frame;
+                        marks: root.film-marks;
                         position: root.position;
                         paused: root.paused;
                         grabbed => { root.part-grabbed(); }
@@ -120,6 +127,7 @@ export component MainWindow inherits Window {
                         released => { root.part-released(); }
                         step-start(frames) => { root.step-part-start(frames); }
                         step-end(frames) => { root.step-part-end(frames); }
+                        step-part(frames) => { root.step-part(frames); }
                         use-loop => { root.use-loop(); }
                         use-all => { root.use-whole-film(); }
                         extract => { root.extract-frame(); }

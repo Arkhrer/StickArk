@@ -16,7 +16,9 @@ component Film inherits Rectangle {
     in property <float> total; // all times are in milliseconds
     in property <float> start;
     in property <float> end;
+    in property <[float]> marks; // when each frame starts, and the end of the last
     in property <float> position; // negative when there is nothing playing
+    callback step(Grip, int); // by how many frames
     callback grabbed();
     callback start-moved(float);
     callback end-moved(float);
@@ -25,19 +27,24 @@ component Film inherits Rectangle {
 
     property <length> edge: 8px;
     property <length> track: max(1px, root.width - 2 * root.edge);
-    property <Grip> grip: area.pressed ? area.held : area.has-hover ? area.under(area.mouse-x) : Grip.none;
+    property <length> film-height: 48px;
+    property <Grip> grip: area.pressed || keys.has-focus ? area.held
+        : area.has-hover ? area.under(area.mouse-x)
+        : Grip.none;
 
     pure function place(time: float) -> length {
         return root.edge + (root.total > 0 ? time / root.total : 0) * root.track;
     }
 
-    height: 56px;
+    height: 66px;
+    accessible-role: groupbox;
+    accessible-label: @tr("Frames of the animation");
 
     Rectangle {
         x: root.edge;
         y: 4px;
         width: root.track;
-        height: parent.height - 8px;
+        height: root.film-height;
         border-radius: 6px;
         clip: true;
         background: Palette.control-background;
@@ -67,6 +74,20 @@ component Film inherits Rectangle {
         }
     }
 
+    // where the handles stop; with too many frames it would be just a gray line
+    if root.marks.length > 1 && root.track / root.marks.length >= 3px: Rectangle {
+        for mark in root.marks: Rectangle {
+            property <bool> end-of-part: mark == root.start || mark == root.end;
+
+            x: root.place(mark) - self.width / 2;
+            y: root.film-height + 7px;
+            width: self.end-of-part ? 2px : 1px;
+            height: self.end-of-part ? 9px : 5px;
+            background: self.end-of-part ? Palette.accent-background
+                : Palette.foreground.transparentize(mark > root.start && mark < root.end ? 0.3 : 0.7);
+        }
+    }
+
     if root.total == 0: Text {
         text: @tr("Opening the animation…");
         color: Palette.foreground.transparentize(0.35);
@@ -76,7 +97,7 @@ component Film inherits Rectangle {
         x: root.place(root.start);
         y: 4px;
         width: root.place(root.end) - self.x;
-        height: parent.height - 8px;
+        height: root.film-height;
         border-width: 2px;
         border-color: Palette.accent-background;
         visible: root.total > 0;
@@ -86,7 +107,7 @@ component Film inherits Rectangle {
         x: root.place(root.position) - 1px;
         y: 4px;
         width: 2px;
-        height: parent.height - 8px;
+        height: root.film-height;
         background: Palette.foreground;
     }
 
@@ -106,9 +127,20 @@ component Film inherits Rectangle {
         visible: root.total > 0;
     }
 
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
+                root.step(area.held, event.text == Key.LeftArrow ? -1 : 1);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     area := TouchArea {
-        property <Grip> held;
+        property <Grip> held: Grip.start;
         property <float> from;
+        property <length> scrolled;
 
         pure function time(x: length) -> float {
             return clamp((x - root.edge) / root.track * root.total, 0, root.total);
@@ -138,6 +170,7 @@ component Film inherits Rectangle {
             if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                 self.held = self.under(self.mouse-x);
                 self.from = self.time(self.mouse-x);
+                keys.focus();
                 root.grabbed();
                 self.move();
             } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
@@ -145,6 +178,16 @@ component Film inherits Rectangle {
             }
         }
         moved => { self.move(); }
+        scroll-event(event) => {
+            // a wheel moves 60px at a time, and a touchpad much less
+            self.scrolled += event.delta-y;
+            if (!self.pressed && abs(self.scrolled) >= 60px) {
+                self.held = self.under(self.mouse-x);
+                root.step(self.held, self.scrolled > 0px ? 1 : -1);
+                self.scrolled = 0px;
+            }
+            return accept;
+        }
     }
 }
 
@@ -152,16 +195,19 @@ component Film inherits Rectangle {
 component Moment inherits HorizontalLayout {
     in property <string> label;
     in property <float> time;
+    in property <int> frame; // starting at 1
     in property <bool> enabled;
     callback step(int);
 
     spacing: 4px;
 
     Text {
-        text: @tr("{} {} s", root.label, round(root.time / 10) / 100);
+        text: root.enabled
+            ? @tr("{}: frame {} ({} s)", root.label, root.frame, round(root.time / 10) / 100)
+            : root.label;
         color: Palette.foreground;
         vertical-alignment: center;
-        min-width: 76px;
+        min-width: 146px;
     }
 
     Button {
@@ -184,6 +230,9 @@ export component Timeline inherits VerticalLayout {
     in property <float> total; // 0 while the animation is being opened
     in property <float> start;
     in property <float> end;
+    in property <int> first-frame;
+    in property <int> last-frame;
+    in property <[float]> marks;
     in property <float> position;
     in property <bool> paused;
     callback grabbed();
@@ -193,6 +242,7 @@ export component Timeline inherits VerticalLayout {
     callback released();
     callback step-start(int);
     callback step-end(int);
+    callback step-part(int);
     callback use-loop();
     callback use-all();
     callback pause(bool);
@@ -205,7 +255,17 @@ export component Timeline inherits VerticalLayout {
         total: root.total;
         start: root.start;
         end: root.end;
+        marks: root.marks;
         position: root.position;
+        step(grip, frames) => {
+            if (grip == Grip.start) {
+                root.step-start(frames);
+            } else if (grip == Grip.end) {
+                root.step-end(frames);
+            } else {
+                root.step-part(frames);
+            }
+        }
         grabbed => { root.grabbed(); }
         start-moved(time) => { root.start-moved(time); }
         end-moved(time) => { root.end-moved(time); }
@@ -225,6 +285,7 @@ export component Timeline inherits VerticalLayout {
         Moment {
             label: @tr("Start");
             time: root.start;
+            frame: root.first-frame;
             enabled: root.total > 0;
             step(frames) => { root.step-start(frames); }
         }
@@ -232,6 +293,7 @@ export component Timeline inherits VerticalLayout {
         Moment {
             label: @tr("End");
             time: root.end;
+            frame: root.last-frame;
             enabled: root.total > 0;
             step(frames) => { root.step-end(frames); }
         }

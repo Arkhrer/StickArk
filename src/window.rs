@@ -75,6 +75,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_part_moved(with(&app, App::move_part));
     window.on_step_part_start(with(&app, |app, frames| app.step_side(Side::Start, frames)));
     window.on_step_part_end(with(&app, |app, frames| app.step_side(Side::End, frames)));
+    window.on_step_part(with(&app, App::step_part));
     window.on_pause(with(&app, App::pause));
     window.on_show_tab(with(&app, App::show_tab));
     window.on_save_session(action(App::save_session));
@@ -571,8 +572,7 @@ impl App {
         if let Some(window) = self.window.upgrade() {
             window.set_picture(to_slint(&strip.frames[strip.frame_at(moment)]));
             window.set_message("".into());
-            window.set_part_start(part.0 as f32);
-            window.set_part_end(part.1 as f32);
+            show_part(&window, strip, part);
         }
         if let Some(drag) = &mut self.drag {
             drag.now = part;
@@ -593,7 +593,34 @@ impl App {
     fn step_side(&mut self, side: Side, frames: i32) {
         if let Some((sticker, strip)) = self.selected_strip() {
             let part = strip.part(&sticker.recipe.options.timing);
-            self.choose_part(strip.step(part, side, frames));
+            let part = strip.step(part, side, frames);
+            self.choose_part(part);
+            if side == Side::End {
+                self.look_at(part.1 - 1);
+            }
+        }
+    }
+
+    fn step_part(&mut self, frames: i32) {
+        if let Some((sticker, strip)) = self.selected_strip() {
+            let part = strip.part(&sticker.recipe.options.timing);
+            self.choose_part(strip.step_part(part, frames));
+        }
+    }
+
+    /// With the preview paused, shows the frame of a given moment.
+    fn look_at(&mut self, moment: u32) {
+        let Some((_, strip)) = self.selected_strip() else {
+            return;
+        };
+        let strip = strip.clone();
+        if self.paused
+            && let Some(playing) = &mut self.playing
+            && let Some(window) = self.window.upgrade()
+        {
+            playing.position = moment;
+            window.set_position(moment as f32);
+            window.set_picture(to_slint(&strip.frames[strip.frame_at(moment)]));
         }
     }
 
@@ -954,17 +981,17 @@ impl App {
             frames.into_iter().map(image).collect()
         });
         window.set_film_thumbnails(Rc::new(VecModel::from(thumbnails)).into());
+        let marks = strip.map_or_else(Vec::new, Strip::marks);
+        let marks: Vec<f32> = marks.into_iter().map(|mark| mark as f32).collect();
+        window.set_film_marks(Rc::new(VecModel::from(marks)).into());
     }
 
-    /// The handles of the timeline.
-    fn show_part(&self, window: &MainWindow) {
+    fn show_timeline(&self, window: &MainWindow) {
         window.set_paused(self.paused);
         match self.selected_strip() {
             Some((sticker, strip)) => {
-                let (start, end) = strip.part(&sticker.recipe.options.timing);
                 window.set_film_length(strip.length() as f32);
-                window.set_part_start(start as f32);
-                window.set_part_end(end as f32);
+                show_part(window, strip, strip.part(&sticker.recipe.options.timing));
             }
             None => {
                 window.set_film_length(0.0);
@@ -1024,7 +1051,7 @@ impl App {
         if self.drag.is_some() {
             return; // the preview is showing the frame under the mouse
         }
-        self.show_part(&window);
+        self.show_timeline(&window);
         let selected = self
             .in_tab()
             .find(|sticker| Some(sticker.id) == self.selected);
@@ -1067,6 +1094,14 @@ impl App {
         window.set_message(capitalize(message).into());
         window.set_details(sticker.ready().map(describe).unwrap_or_default().into());
     }
+}
+
+/// The handles of the timeline.
+fn show_part(window: &MainWindow, strip: &Strip, (start, end): (u32, u32)) {
+    window.set_part_start(start as f32);
+    window.set_part_end(end as f32);
+    window.set_part_first_frame(strip.frame_at(start) as i32 + 1);
+    window.set_part_last_frame(strip.frame_at(end.saturating_sub(1)) as i32 + 1);
 }
 
 /// The numbers that matter to WhatsApp.

@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use crate::film::Film;
 use crate::maker::Timing;
-use crate::timing::{LONGEST_PART, Side, find_loop, frame_index, snap};
+use crate::timing::{LONGEST_PART, Side, find_loop, frame_index, marks, snap};
 
 const FRAME_SIZE: u32 = 256;
 
@@ -65,19 +65,31 @@ impl Strip {
         self.snap((moved(start), moved(end)), Side::Start)
     }
 
+    /// Where the handles can stop.
+    pub fn marks(&self) -> Vec<u32> {
+        marks(&self.durations)
+    }
+
     /// Moves one side by whole frames, forwards or backwards.
     pub fn step(&self, (start, end): (u32, u32), moving: Side, frames: i32) -> (u32, u32) {
-        let marks = crate::timing::marks(&self.durations);
-        let step = |time: u32| {
-            let mark = marks.partition_point(|&mark| mark < time);
-            marks[mark
-                .saturating_add_signed(frames as isize)
-                .min(marks.len() - 1)]
-        };
         match moving {
-            Side::Start => self.snap((step(start), end), moving),
-            Side::End => self.snap((start, step(end)), moving),
+            Side::Start => self.snap((self.after(start, frames), end), moving),
+            Side::End => self.snap((start, self.after(end, frames)), moving),
         }
+    }
+
+    /// Moves the whole part so that it starts some frames later, or earlier.
+    pub fn step_part(&self, part: (u32, u32), frames: i32) -> (u32, u32) {
+        let distance = self.after(part.0, frames) as i32 - part.0 as i32;
+        self.slide(part, distance)
+    }
+
+    /// The mark that is some frames away from another one.
+    fn after(&self, time: u32, frames: i32) -> u32 {
+        let marks = self.marks();
+        let mark = marks.partition_point(|&mark| mark < time);
+        let mark = mark.saturating_add_signed(frames as isize);
+        marks[mark.min(marks.len() - 1)]
     }
 
     pub fn frame_at(&self, moment: u32) -> usize {
@@ -135,6 +147,8 @@ mod tests {
         assert_eq!(strip().step((500, 900), Side::Start, 1), (600, 900));
         assert_eq!(strip().step((500, 900), Side::End, -1), (500, 800));
         assert_eq!(strip().step((0, 900), Side::Start, -1), (0, 900));
+        assert_eq!(strip().step_part((500, 900), 1), (600, 1000));
+        assert_eq!(strip().step_part((1600, 2000), 1), (1600, 2000));
         assert_eq!(strip().spread(4), [2, 7, 12, 17]);
     }
 }
