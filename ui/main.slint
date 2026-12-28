@@ -41,12 +41,16 @@ export component MainWindow inherits Window {
     in property <string> stroke;
     in property <bool> can-undo;
     in property <bool> corrected;
+    in property <string> project-name; // empty while it has no file
+    in property <bool> unsaved;
     in-out property <string> pack-title;
     in-out property <string> author;
     in property <string> notice; // about the whole pack
     in property <bool> sticker-ready;
     in property <bool> pack-ready;
 
+    callback save-project();
+    callback save-project-as();
     callback add();
     callback paste();
     callback remove();
@@ -83,7 +87,8 @@ export component MainWindow inherits Window {
     callback next-frame();
     callback save-session();
 
-    title: "StickArk";
+    title: root.project-name == "" ? "StickArk"
+        : (root.unsaved ? "• " : "") + root.project-name + " — StickArk";
     preferred-width: 1100px;
     preferred-height: 720px;
     background: Theme.background;
@@ -95,6 +100,20 @@ export component MainWindow inherits Window {
     MenuBar {
         Menu {
             title: @tr("File");
+
+            MenuItem {
+                title: @tr("Save the project");
+                shortcut: @keys(Control + S);
+                activated => { root.save-project(); }
+            }
+
+            MenuItem {
+                title: @tr("Save the project as…");
+                shortcut: @keys(Control + Shift + S);
+                activated => { root.save-project-as(); }
+            }
+
+            MenuSeparator { }
 
             MenuItem {
                 title: @tr("Add images…");

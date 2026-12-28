@@ -22,10 +22,12 @@ use crate::engine::{Processor, has_graphics_card};
 use crate::entry::{Sticker, from_slint_color, name_of, to_choices, to_slint, to_slint_color};
 use crate::language::{self, decimal, tr, tr_with};
 use crate::maker::{Cutout, Options, Timing};
-use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
+use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, file_name, write_pack};
 use crate::player::{PartPlayer, Player, StickerPlayer};
-use crate::project::{Project, SavedSticker, correction_name, keep_correction};
-use crate::session::{Session, Storage};
+use crate::project::{
+    self, Project, SavedSticker, correction_name, keep_correction, write_project,
+};
+use crate::session::{Session, Storage, write_whole};
 use crate::settings;
 use crate::sticker::Style;
 use crate::strip::Strip;
@@ -107,6 +109,14 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     window.on_save_pack({
         let app = app.clone();
         move || save(app.clone(), App::pack_to_save)
+    });
+    window.on_save_project({
+        let app = app.clone();
+        move || save_project(app.clone())
+    });
+    window.on_save_project_as({
+        let app = app.clone();
+        move || save_project_as(app.clone())
     });
     window.on_add({
         let app = app.clone();
@@ -255,6 +265,35 @@ fn save(app: Rc<RefCell<App>>, prepare: fn(&App) -> Result<Document>) {
     slint::spawn_local(task).expect("the window is running");
 }
 
+/// Saves the project where it was before, or asks where the first time.
+fn save_project(app: Rc<RefCell<App>>) {
+    let file = app.borrow().file.clone();
+    match file {
+        Some(file) => app.borrow_mut().save_project(&file),
+        None => save_project_as(app),
+    }
+}
+
+fn save_project_as(app: Rc<RefCell<App>>) {
+    let name = match app.borrow().title.trim() {
+        "" => tr("Untitled").to_string(),
+        title => file_name(title),
+    };
+    let mut dialog = AsyncFileDialog::new()
+        .add_filter(tr("StickArk project"), &[project::EXTENSION])
+        .set_file_name(format!("{name}.{}", project::EXTENSION));
+    if let Some(folder) = app.borrow().file.as_deref().and_then(Path::parent) {
+        dialog = dialog.set_directory(folder);
+    }
+    let task = async move {
+        if let Some(file) = dialog.save_file().await {
+            let file = with_extension(file.path(), project::EXTENSION);
+            app.borrow_mut().save_project(&file);
+        }
+    };
+    slint::spawn_local(task).expect("the window is running");
+}
+
 /// An image waiting to be opened.
 struct Pending {
     image: PendingImage,
@@ -336,6 +375,10 @@ struct App {
     to_open: VecDeque<Pending>,
     opening: Option<Pending>,
 
+    /// The file of the project, if it has one.
+    file: Option<PathBuf>,
+    /// The project as it is in that file; `None` if not known.
+    saved: Option<Project>,
     /// Where the images and the corrections are kept.
     images: PathBuf,
     /// `None` if this window is not to be remembered.
@@ -390,6 +433,8 @@ impl App {
             news,
             to_open: VecDeque::new(),
             opening: None,
+            file: None,
+            saved: None,
             images: std::env::temp_dir().join("stickark-images"),
             storage: None,
             last_saved: Session::default(),
@@ -439,6 +484,8 @@ impl App {
             }
         };
         let project = &session.project;
+        self.file = session.file.clone();
+        self.saved = (!session.unsaved).then(|| project.clone());
         self.title = project.title.clone();
         self.author = project.author.clone();
         let stickers = project.stickers.iter().enumerate();
@@ -473,12 +520,60 @@ impl App {
         }
     }
 
+    /// Whether the project would lose something without its file.
+    fn is_unsaved(&self, project: &Project) -> bool {
+        match self.file {
+            Some(_) => self.saved.as_ref() != Some(project),
+            None => !project.stickers.is_empty(),
+        }
+    }
+
+    fn save_project(&mut self, file: &Path) {
+        let saved = self.write_project(file);
+        self.say(match saved {
+            Ok(()) => tr_with("Saved to {}", &[&file.display()]),
+            Err(error) => {
+                let error = format!("{error:#}");
+                tr_with("Could not save {}: {}", &[&file.display(), &error])
+            }
+        });
+    }
+
+    fn write_project(&mut self, file: &Path) -> Result<()> {
+        let mut pending = self.opening.iter().chain(&self.to_open);
+        ensure!(
+            !pending.any(|pending| matches!(pending.image, PendingImage::New { .. })),
+            tr("wait until all the images are open")
+        );
+        self.keep_corrections()?;
+        let project = self.project();
+        let mut content = Cursor::new(Vec::new());
+        write_project(&mut content, &project, &self.images)?;
+        write_whole(file, content.get_ref())?;
+        self.file = Some(file.to_path_buf());
+        self.saved = Some(project);
+        Ok(())
+    }
+
+    /// The name of the project, in the title of the window.
+    fn show_project(&self, unsaved: bool) {
+        if let Some(window) = self.window.upgrade() {
+            let name = self.file.as_deref().map(name_of).unwrap_or_default();
+            window.set_project_name(name.into());
+            window.set_unsaved(unsaved);
+        }
+    }
+
     fn save_session(&mut self) {
+        let project = self.project();
+        let session = Session {
+            file: self.file.clone(),
+            unsaved: self.is_unsaved(&project),
+            project,
+        };
+        self.show_project(session.unsaved);
         let Some(storage) = &self.storage else {
             return;
-        };
-        let session = Session {
-            project: self.project(),
         };
         if session == self.last_saved {
             return;
@@ -499,7 +594,7 @@ impl App {
 
     /// Saves the session in a moment, together with what else changes until then.
     fn save_session_soon(&self) {
-        if self.storage.is_none() || self.save_timer.running() {
+        if self.save_timer.running() {
             return;
         }
         let weak = self.window.clone();

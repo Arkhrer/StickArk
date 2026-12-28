@@ -1,21 +1,33 @@
 //! A pack as the person left it: the images, and how to make a sticker of each.
 //!
-//! The images and the corrections are files in a folder, where the name of each
-//! one comes from its content.
+//! In the program, the images and the corrections are files in a folder, where
+//! the name of each one comes from its content. To keep the pack or take it to
+//! another computer, everything goes together in a `.stickark` file, which is a
+//! ZIP. The cutouts are not there, since they are large and can be made again.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Deserializer, Serialize};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 
 use crate::cache::hash;
 use crate::correction::Correction;
+use crate::language::tr;
 use crate::maker::Options;
 use crate::session::write_whole;
 use crate::sticker::Style;
+
+/// The end of the name of a project file.
+pub const EXTENSION: &str = "stickark";
+/// Change this when older versions of the program would misread the file.
+const VERSION: u32 = 1;
+const CONTENTS: &str = "project.json";
 
 /// A pack: the images and what to do with them.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -26,6 +38,16 @@ pub struct Project {
     pub title: String,
     pub author: String,
     pub stickers: Vec<SavedSticker>,
+}
+
+impl Project {
+    /// The images and the corrections, by their names in the folder.
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        self.stickers
+            .iter()
+            .flat_map(|sticker| [Some(&sticker.image), sticker.correction.as_ref()])
+            .filter_map(|file| Some(file?.as_path()))
+    }
 }
 
 /// The first versions had one pack of still stickers and another of animated
@@ -56,6 +78,40 @@ pub struct SavedSticker {
     /// The file with what was corrected by hand, in the same folder.
     #[serde(default)]
     pub correction: Option<PathBuf>,
+}
+
+/// What is written in the project file. `P` is a borrowed project when writing.
+#[derive(Serialize)]
+struct Contents<P> {
+    version: u32,
+    #[serde(flatten)]
+    project: P,
+}
+
+/// Writes a project file, with the images and the corrections of the folder.
+pub fn write_project(
+    destination: impl Write + Seek,
+    project: &Project,
+    images: &Path,
+) -> Result<()> {
+    let mut zip = ZipWriter::new(destination);
+    let contents = Contents {
+        version: VERSION,
+        project,
+    };
+    zip.start_file(CONTENTS, SimpleFileOptions::default())?;
+    zip.write_all(&serde_json::to_vec_pretty(&contents)?)?;
+
+    // images are already compressed
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let files: BTreeSet<&Path> = project.files().collect(); // each one only once
+    for name in files {
+        let content = fs::read(images.join(name)).context(tr("could not read an image"))?;
+        zip.start_file(name.to_string_lossy(), options)?;
+        zip.write_all(&content)?;
+    }
+    zip.finish()?;
+    Ok(())
 }
 
 /// Copies an image to the folder and returns where it went. The name comes from
@@ -127,5 +183,45 @@ mod tests {
         assert_eq!(read("true"), Shadow::Soft);
         assert_eq!(read("false"), Shadow::None);
         assert_eq!(read(r#""hard""#), Shadow::Hard);
+    }
+
+    /// A folder of images for one test.
+    fn empty_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("stickark-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn saved(image: &str) -> SavedSticker {
+        SavedSticker {
+            image: image.into(),
+            name: "cat".to_string(),
+            options: Options::default(),
+            style: Style::default(),
+            correction: None,
+        }
+    }
+
+    #[test]
+    fn the_file_has_each_image_once() {
+        let folder = empty_folder("write");
+        fs::write(folder.join("a.png"), "first").unwrap();
+        fs::write(folder.join("b.gif"), "second").unwrap();
+        let project = Project {
+            stickers: vec![saved("a.png"), saved("b.gif"), saved("a.png")],
+            ..Project::default()
+        };
+        let mut file = Cursor::new(Vec::new());
+        write_project(&mut file, &project, &folder).unwrap();
+
+        let zip = zip::ZipArchive::new(file).unwrap();
+        let names: Vec<String> = zip
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
+        assert_eq!(names, ["project.json", "a.png", "b.gif"]);
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(write_project(Cursor::new(Vec::new()), &project, &folder).is_err());
     }
 }

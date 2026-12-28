@@ -21,6 +21,10 @@ const BROKEN: &str = "session.broken.json";
 pub struct Session {
     #[serde(flatten)] // its fields are beside the others in the file
     pub project: Project,
+    /// Where the project was saved or opened from, if anywhere.
+    pub file: Option<PathBuf>,
+    /// Whether the project changed after that.
+    pub unsaved: bool,
 }
 
 /// The folder where the session is kept.
@@ -84,10 +88,8 @@ impl Storage {
         }
         let used: HashSet<_> = session
             .project
-            .stickers
-            .iter()
-            .flat_map(|sticker| [Some(&sticker.image), sticker.correction.as_ref()])
-            .filter_map(|file| file?.file_name())
+            .files()
+            .filter_map(Path::file_name)
             .collect();
         for entry in fs::read_dir(self.images())? {
             let entry = entry?;
@@ -142,6 +144,7 @@ mod tests {
                 stickers: vec![saved("images/cat.png".into())],
                 ..Project::default()
             },
+            ..Session::default()
         };
         session.project.stickers[0].style.outline = 20;
         storage.save(&session).unwrap();
@@ -186,6 +189,7 @@ mod tests {
                 }],
                 ..Project::default()
             },
+            ..Session::default()
         };
         storage.delete_unused(&session).unwrap();
 

@@ -485,3 +485,21 @@ msgstr "Remover o sticker"
 
 msgid "Options"
 msgstr "Opções"
+
+msgid "Save the project"
+msgstr "Salvar o projeto"
+
+msgid "Save the project as…"
+msgstr "Salvar o projeto como…"
+
+msgid "StickArk project"
+msgstr "Projeto do StickArk"
+
+msgid "Untitled"
+msgstr "Sem título"
+
+msgid "wait until all the images are open"
+msgstr "espere todas as imagens abrirem"
+
+msgid "could not read an image"
+msgstr "não foi possível ler uma imagem"

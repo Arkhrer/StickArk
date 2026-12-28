@@ -56,11 +56,15 @@ impl PackInfo {
         })
     }
 
-    /// The title without what file systems refuse.
     pub fn file_name(&self) -> String {
-        let forbidden = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
-        self.title.replace(forbidden, "-")
+        file_name(&self.title)
     }
+}
+
+/// A title without what file systems refuse.
+pub fn file_name(title: &str) -> String {
+    let forbidden = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+    title.trim().replace(forbidden, "-")
 }
 
 /// A sticker ready for WhatsApp.
