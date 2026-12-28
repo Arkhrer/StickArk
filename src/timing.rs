@@ -4,9 +4,10 @@
 
 use image::RgbImage;
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// A frame, by its position in the film, and how long to show it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Shot {
     pub frame: usize,
     pub duration: u32,

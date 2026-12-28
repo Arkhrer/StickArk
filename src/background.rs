@@ -4,6 +4,7 @@ use anyhow::Result;
 use clap::ValueEnum;
 use image::imageops::{self, FilterType};
 use image::{GrayImage, Luma, RgbImage};
+use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
 use crate::models::{self, Model};
@@ -13,7 +14,7 @@ const MODEL_SIZE: u32 = 1024; // the model only takes squares of this size
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 
 /// Which model finds the subject of the image.
-#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, ValueEnum)]
 pub enum Method {
     /// Good and fast
     Ben3,

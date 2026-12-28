@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, GrayImage, Pixel, Rgb, RgbImage, RgbaImage};
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::background::{Method, find_subjects};
 use crate::cleanup::{OldOutline, clean_cutout};
@@ -20,7 +21,8 @@ pub const STILL_SIZE: u32 = 1536;
 pub const FRAME_SIZE: u32 = 1024;
 
 /// What to do with an image before making a sticker out of it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Treatment {
     /// `None` keeps the background.
     pub method: Option<Method>,
@@ -33,6 +35,17 @@ pub struct Treatment {
 pub fn is_cutout(image: &RgbaImage) -> bool {
     let transparent = image.pixels().filter(|pixel| pixel[3] < 16).count();
     transparent * 50 > image.pixels().len() // more than 2%
+}
+
+impl Default for Treatment {
+    fn default() -> Self {
+        Self {
+            method: Some(Method::Ben3),
+            reduce_noise: false,
+            enlarge: true,
+            clean_colors: false,
+        }
+    }
 }
 
 impl Treatment {

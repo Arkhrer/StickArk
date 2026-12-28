@@ -8,12 +8,12 @@ use image::{ImageFormat, RgbaImage, imageops};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::background::Method;
-use crate::maker::{Cutout, Options};
+use crate::maker::{Cutout, Options, Recipe};
 use crate::pack::FinishedSticker;
 use crate::picture::Treatment;
 use crate::sticker::Style;
 use crate::window::Choices;
-use crate::worker::Opened;
+use crate::worker::{Memory, Opened};
 
 /// In the order of the list in ui/options.slint.
 const METHODS: [Method; 4] = [Method::Ben3, Method::Birefnet, Method::Isnet, Method::Vote];
@@ -31,9 +31,11 @@ pub struct Sticker {
     pub picture: Image,
     pub thumbnail: Image,
     pub has_background: bool,
-    pub options: Options,
-    pub style: Style,
-    /// Made with the current options.
+    pub recipe: Recipe,
+    /// Whether the cache was already searched and had nothing.
+    pub searched: bool,
+    /// Made with the current options. It may be missing even when the sticker is
+    /// ready, to save memory.
     pub cutout: Option<Arc<Cutout>>,
     /// The style may already be another one; see `ready`.
     pub finished: Option<(Style, FinishedSticker)>,
@@ -54,8 +56,12 @@ impl Sticker {
             picture: to_slint(&opened.preview),
             thumbnail: thumbnail(&opened.preview),
             has_background: opened.has_background,
-            options,
-            style: Style::default(),
+            recipe: Recipe {
+                image: opened.image.clone(),
+                options,
+                style: Style::default(),
+            },
+            searched: false,
             cutout: None,
             finished: None,
             version: 0,
@@ -76,10 +82,11 @@ impl Sticker {
                 clean_colors: choices.clean_colors,
             },
             keep_outline: choices.keep_outline,
-            ..self.options.clone()
+            ..self.recipe.options.clone()
         };
-        if options != self.options {
-            self.options = options;
+        if options != self.recipe.options {
+            self.recipe.options = options;
+            self.searched = false;
             self.cutout = None;
             self.finished = None;
             self.problem = None;
@@ -92,26 +99,51 @@ impl Sticker {
     }
 
     pub fn set_style(&mut self, style: Style) {
-        if style != self.style {
-            self.style = style;
+        if style != self.recipe.style {
+            self.recipe.style = style;
+            self.searched = false;
             if self.cutout.is_some() {
                 self.problem = None; // it may work with the new style
             }
         }
     }
 
-    pub fn needs_cutout(&self) -> bool {
-        self.cutout.is_none() && self.problem.is_none()
+    /// Whether there is nothing to show, not even a cutout to start from.
+    fn is_empty(&self) -> bool {
+        self.cutout.is_none() && self.ready().is_none() && self.problem.is_none()
     }
 
-    pub fn needs_effects(&self) -> bool {
-        self.cutout.is_some() && self.problem.is_none() && self.ready().is_none()
+    pub fn needs_cutout(&self) -> bool {
+        self.is_empty() && self.searched
+    }
+
+    /// Whether it needs the effects, or a look at the cache.
+    pub fn needs_quick_task(&self) -> bool {
+        self.ready().is_none() && self.problem.is_none() && !self.needs_cutout()
     }
 
     /// The finished sticker, unless something changed since then.
     pub fn ready(&self) -> Option<&FinishedSticker> {
         let (style, sticker) = self.finished.as_ref()?;
-        (*style == self.style).then_some(sticker)
+        (*style == self.recipe.style).then_some(sticker)
+    }
+
+    pub fn receive_memory(&mut self, memory: Memory) {
+        match memory {
+            Memory::Sticker(sticker) => {
+                self.receive_sticker(self.recipe.style.clone(), Ok(sticker));
+            }
+            Memory::Cutout(cutout) => self.cutout = Some(cutout),
+            Memory::Nothing => self.searched = true,
+        }
+    }
+
+    /// Forgets the cutout, which takes many megabytes, once it is not needed.
+    pub fn save_memory(&mut self) {
+        if self.ready().is_some() {
+            self.cutout = None;
+            self.searched = false;
+        }
     }
 
     pub fn receive_cutout(&mut self, cutout: Result<Arc<Cutout>>) {
@@ -187,18 +219,22 @@ mod tests {
     #[test]
     fn choices_survive_the_round_trip() {
         let opened = Opened {
+            image: "abc".to_string(),
             preview: RgbaImage::new(10, 10),
             length: 5000,
             has_background: true,
         };
         let mut sticker = Sticker::new(1, "cat.gif".into(), &opened);
-        let mut choices = to_choices(&sticker.options, &sticker.style, true);
+        let mut choices = to_choices(&sticker.recipe.options, &sticker.recipe.style, true);
         choices.method = 2;
         choices.outline = 20.0;
         sticker.apply(&choices);
 
-        assert_eq!(sticker.options.treatment.method, Some(Method::Isnet));
-        assert!(sticker.options.timing.find_loop); // was not touched
-        assert_eq!(to_choices(&sticker.options, &sticker.style, true), choices);
+        assert_eq!(sticker.recipe.options.treatment.method, Some(Method::Isnet));
+        assert!(sticker.recipe.options.timing.find_loop); // was not touched
+        assert_eq!(
+            to_choices(&sticker.recipe.options, &sticker.recipe.style, true),
+            choices
+        );
     }
 }

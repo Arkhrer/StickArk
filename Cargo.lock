@@ -4700,6 +4700,8 @@ dependencies = [
  "ort",
  "rayon",
  "rfd",
+ "serde",
+ "serde_json",
  "sha2",
  "slint",
  "slint-build",

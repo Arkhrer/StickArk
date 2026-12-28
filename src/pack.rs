@@ -9,9 +9,11 @@ use std::ops::RangeInclusive;
 use anyhow::{Context, Result, ensure};
 use image::imageops::{self, FilterType};
 use image::{ImageFormat, RgbaImage};
+use serde::{Deserialize, Serialize};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
+use crate::cache::{Cached, Parts};
 use crate::webp::encode_within;
 
 /// WhatsApp only accepts packs with this many stickers.
@@ -62,7 +64,31 @@ pub struct FinishedSticker {
     pub animation: Option<AnimationInfo>,
 }
 
+const STICKER: &str = "sticker.webp";
+const ANIMATION: &str = "animation.json";
+
+impl Cached for FinishedSticker {
+    fn to_parts(&self) -> Result<Parts> {
+        Ok([
+            (STICKER.to_string(), self.file.clone()),
+            (ANIMATION.to_string(), serde_json::to_vec(&self.animation)?),
+        ]
+        .into())
+    }
+
+    fn from_parts(mut parts: Parts) -> Result<Self> {
+        let file = parts.remove(STICKER).context("incomplete")?;
+        let animation = parts.remove(ANIMATION).context("incomplete")?;
+        Ok(Self {
+            image: image::load_from_memory(&file)?.into_rgba8(),
+            file,
+            animation: serde_json::from_slice(&animation)?,
+        })
+    }
+}
+
 /// How an animation turned out.
+#[derive(Clone, Deserialize, Serialize)]
 pub struct AnimationInfo {
     /// The part of the original that was used, in milliseconds.
     pub start: u32,

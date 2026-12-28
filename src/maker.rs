@@ -4,10 +4,12 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::{RgbaImage, imageops};
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
-use crate::background::Method;
+use crate::cache::{self, Cached, Parts};
 use crate::cleanup::{OldOutline, clean_cutout, has_old_outline, remove_specks};
 use crate::engine::{Engine, Processor, Report};
 use crate::film::Film;
@@ -29,7 +31,8 @@ const MAX_ANIMATION_BYTES: usize = 500_000;
 
 /// Everything that changes the cutout. A new choice here means doing the slow
 /// step again, unlike a new `Style`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)] // what is missing in a saved file
 pub struct Options {
     pub treatment: Treatment,
     /// Keep a white outline that came with the image.
@@ -39,29 +42,9 @@ pub struct Options {
     pub timing: Timing,
 }
 
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            treatment: Treatment {
-                method: Some(Method::Ben3),
-                reduce_noise: false,
-                enlarge: true,
-                clean_colors: false,
-            },
-            keep_outline: false,
-            clean: false,
-            timing: Timing {
-                start: 0,
-                end: None,
-                find_loop: false,
-                rate: 20.0,
-            },
-        }
-    }
-}
-
 /// Which part of an animation to use, in milliseconds.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Timing {
     pub start: u32,
     /// `None` goes to the end.
@@ -71,6 +54,36 @@ pub struct Timing {
     pub find_loop: bool,
     /// The most frames per second.
     pub rate: f64,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            start: 0,
+            end: None,
+            find_loop: false,
+            rate: 20.0,
+        }
+    }
+}
+
+/// Everything that decides how a sticker comes out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recipe {
+    /// Identifies the image by its content; see `cache::hash`.
+    pub image: String,
+    pub options: Options,
+    pub style: Style,
+}
+
+impl Recipe {
+    pub fn cutout_key(&self) -> String {
+        cache::key(&(&self.image, &self.options))
+    }
+
+    pub fn sticker_key(&self) -> String {
+        cache::key(&(&self.image, &self.options, &self.style))
+    }
 }
 
 /// An image or animation to turn into a sticker.
@@ -142,6 +155,7 @@ pub struct Cutout {
     movement: Option<Movement>, // `None` in still images
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 struct Movement {
     /// When each frame appears, by its position in `frames`.
     shots: Vec<Shot>,
@@ -171,6 +185,46 @@ impl Cutout {
             }),
         })
     }
+}
+
+const MOVEMENT: &str = "movement.json";
+
+impl Cached for Cutout {
+    fn to_parts(&self) -> Result<Parts> {
+        let mut parts: Parts = self
+            .frames
+            .par_iter()
+            .enumerate()
+            .map(|(index, frame)| Ok((frame_name(index), encode_png(frame)?)))
+            .collect::<Result<_>>()?;
+        parts.insert(MOVEMENT.to_string(), serde_json::to_vec(&self.movement)?);
+        Ok(parts)
+    }
+
+    fn from_parts(parts: Parts) -> Result<Self> {
+        let movement = serde_json::from_slice(parts.get(MOVEMENT).context("incomplete")?)?;
+        let frames = (0..parts.len() - 1)
+            .into_par_iter()
+            .map(|index| {
+                let file = parts.get(&frame_name(index)).context("incomplete")?;
+                Ok(image::load_from_memory(file)?.into_rgba8())
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { frames, movement })
+    }
+}
+
+fn frame_name(index: usize) -> String {
+    format!("{index:04}.png")
+}
+
+/// A larger file than usual, but written much faster.
+fn encode_png(image: &RgbaImage) -> Result<Vec<u8>> {
+    let mut file = Vec::new();
+    let encoder =
+        PngEncoder::new_with_quality(&mut file, CompressionType::Fast, PngFilter::Adaptive);
+    image.write_with_encoder(encoder)?;
+    Ok(file)
 }
 
 /// Makes cutouts, keeping the engine ready between one image and the next.
@@ -459,6 +513,45 @@ mod tests {
 
         assert_eq!(center(100), [255, 0]);
         assert_eq!(center(412), [0, 255]);
+    }
+
+    #[test]
+    fn cutouts_survive_the_cache() {
+        let cutout = Cutout {
+            frames: vec![square(10), square(130)],
+            movement: Some(Movement {
+                shots: vec![
+                    Shot {
+                        frame: 1,
+                        duration: 40,
+                    },
+                    Shot {
+                        frame: 0,
+                        duration: 60,
+                    },
+                ],
+                start: 100,
+                end: 200,
+            }),
+        };
+        let copy = Cutout::from_parts(cutout.to_parts().unwrap()).unwrap();
+
+        assert_eq!(copy.frames, cutout.frames);
+        assert_eq!(copy.movement.unwrap().shots, cutout.movement.unwrap().shots);
+    }
+
+    #[test]
+    fn a_new_style_keeps_the_cutout() {
+        let recipe = Recipe {
+            image: "abc".to_string(),
+            options: Options::default(),
+            style: Style::default(),
+        };
+        let mut other = recipe.clone();
+        other.style.outline = 20;
+
+        assert_eq!(recipe.cutout_key(), other.cutout_key());
+        assert_ne!(recipe.sticker_key(), other.sticker_key());
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! have to wait for the models. Each one does a single task at a time, and it
 //! is the window that decides which one is next.
 
+use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,40 +16,54 @@ use std::thread;
 use anyhow::{Result, anyhow, bail};
 use image::RgbaImage;
 
+use crate::cache::{self, Cache};
 use crate::engine::{Processor, Report};
-use crate::maker::{Cutout, Maker, Options, Source};
+use crate::maker::{Cutout, Maker, Recipe, Source};
 use crate::pack::FinishedSticker;
-use crate::sticker::Style;
 
 struct CutTask {
     id: i32,
     file: PathBuf,
-    options: Options,
+    recipe: Recipe,
 }
 
 enum QuickTask {
     Open(PathBuf),
+    Recall {
+        id: i32,
+        recipe: Recipe,
+    },
     Dress {
         id: i32,
         cutout: Arc<Cutout>,
-        style: Style,
+        recipe: Recipe,
     },
 }
 
 /// What the threads have to say.
 pub enum News {
     Opened(PathBuf, Result<Opened>),
+    Recalled(i32, Recipe, Memory),
     Progress(String),
     CutOut(i32, Result<Arc<Cutout>>),
     Dressed {
         id: i32,
         cutout: Arc<Cutout>,
-        style: Style,
+        recipe: Recipe,
         sticker: Result<FinishedSticker>,
     },
 }
 
+/// What the cache had about a sticker.
+pub enum Memory {
+    Sticker(FinishedSticker),
+    Cutout(Arc<Cutout>),
+    Nothing,
+}
+
 pub struct Opened {
+    /// Identifies the image by its content.
+    pub image: String,
     pub preview: RgbaImage,
     /// In milliseconds; 0 for a still image.
     pub length: u32,
@@ -80,10 +95,10 @@ impl Workers {
     }
 
     /// Makes a cutout. Wait for its `News::CutOut` before asking for another.
-    pub fn cut_out(&self, id: i32, file: PathBuf, options: Options) {
+    pub fn cut_out(&self, id: i32, file: PathBuf, recipe: Recipe) {
         self.cancel.store(false, Ordering::Relaxed);
         // sending only fails if the thread is gone, and then nobody is waiting
-        let _ = self.cut.send(CutTask { id, file, options });
+        let _ = self.cut.send(CutTask { id, file, recipe });
     }
 
     /// Interrupts the current cutout as soon as possible.
@@ -99,8 +114,13 @@ impl Workers {
         let _ = self.quick.send(QuickTask::Open(file));
     }
 
-    pub fn dress(&self, id: i32, cutout: Arc<Cutout>, style: Style) {
-        let _ = self.quick.send(QuickTask::Dress { id, cutout, style });
+    /// Looks for the sticker, or at least its cutout, in the cache.
+    pub fn recall(&self, id: i32, recipe: Recipe) {
+        let _ = self.quick.send(QuickTask::Recall { id, recipe });
+    }
+
+    pub fn dress(&self, id: i32, cutout: Arc<Cutout>, recipe: Recipe) {
+        let _ = self.quick.send(QuickTask::Dress { id, cutout, recipe });
     }
 }
 
@@ -123,26 +143,38 @@ fn run_models(
             Ok(())
         }
     });
+    let cache = Cache::open();
     let mut maker = Maker::new(Processor::GraphicsCard, report);
-    for CutTask { id, file, options } in tasks {
-        let cutout = attempt(|| maker.cut_out(Source::open(&file)?, &options));
+    for CutTask { id, file, recipe } in tasks {
+        let cutout = attempt(|| maker.cut_out(Source::open(&file)?, &recipe.options));
+        if let (Some(cache), Ok(cutout)) = (&cache, &cutout) {
+            cache.store(&recipe.cutout_key(), cutout);
+        }
         tell(News::CutOut(id, cutout.map(Arc::new)));
     }
 }
 
 fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
+    let cache = Cache::open();
     for task in tasks {
         tell(match task {
             QuickTask::Open(file) => {
                 let opened = attempt(|| open(&file));
                 News::Opened(file, opened)
             }
-            QuickTask::Dress { id, cutout, style } => {
-                let sticker = attempt(|| cutout.dress(&style));
+            QuickTask::Recall { id, recipe } => {
+                let memory = cache.as_ref().map(|cache| recall(cache, &recipe));
+                News::Recalled(id, recipe, memory.unwrap_or(Memory::Nothing))
+            }
+            QuickTask::Dress { id, cutout, recipe } => {
+                let sticker = attempt(|| cutout.dress(&recipe.style));
+                if let (Some(cache), Ok(sticker)) = (&cache, &sticker) {
+                    cache.store(&recipe.sticker_key(), sticker);
+                }
                 News::Dressed {
                     id,
                     cutout,
-                    style,
+                    recipe,
                     sticker,
                 }
             }
@@ -150,9 +182,20 @@ fn run_quick_tasks(tasks: Receiver<QuickTask>, tell: Arc<impl Fn(News)>) {
     }
 }
 
+fn recall(cache: &Cache, recipe: &Recipe) -> Memory {
+    if let Some(sticker) = cache.load(&recipe.sticker_key()) {
+        return Memory::Sticker(sticker);
+    }
+    match cache.load(&recipe.cutout_key()) {
+        Some(cutout) => Memory::Cutout(Arc::new(cutout)),
+        None => Memory::Nothing,
+    }
+}
+
 fn open(file: &Path) -> Result<Opened> {
     let source = Source::open(file)?;
     Ok(Opened {
+        image: cache::hash(&fs::read(file)?),
         preview: source.preview(),
         length: source.length(),
         has_background: source.has_background(),
@@ -172,6 +215,8 @@ fn attempt<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::maker::Options;
+    use crate::sticker::Style;
     use std::time::Duration;
 
     #[test]
@@ -185,7 +230,12 @@ mod tests {
         let (sender, news) = mpsc::channel();
         let workers = Workers::start(move |item| sender.send(item).unwrap());
         workers.open("missing.png".into());
-        workers.cut_out(7, "missing.png".into(), Options::default());
+        let recipe = Recipe {
+            image: "missing".to_string(),
+            options: Options::default(),
+            style: Style::default(),
+        };
+        workers.cut_out(7, "missing.png".into(), recipe);
 
         let wait = || news.recv_timeout(Duration::from_secs(10)).unwrap();
         for item in [wait(), wait()] {

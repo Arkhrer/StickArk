@@ -216,6 +216,7 @@ impl App {
     fn select(&mut self, id: i32) {
         self.selected = Some(id);
         self.notice.clear();
+        self.save_memory();
         self.show_all();
     }
 
@@ -236,8 +237,9 @@ impl App {
         let Some(sticker) = self.selected.and_then(|id| self.find(id)) else {
             return;
         };
+        let before = sticker.recipe.options.clone();
         sticker.apply(&choices);
-        if sticker.cutout.is_none() && self.cutting == self.selected {
+        if sticker.recipe.options != before && self.cutting == self.selected {
             self.workers.cancel();
         }
         self.give_work();
@@ -249,7 +251,7 @@ impl App {
         let Some(style) = self
             .selected
             .and_then(|id| self.find(id))
-            .map(|s| s.style.clone())
+            .map(|s| s.recipe.style.clone())
         else {
             return;
         };
@@ -392,6 +394,15 @@ impl App {
                     self.quick_busy = false;
                     self.receive_image(file, opened);
                 }
+                News::Recalled(id, recipe, memory) => {
+                    self.quick_busy = false;
+                    // otherwise the choices changed, and it will search again
+                    if let Some(sticker) = self.find(id)
+                        && sticker.recipe == recipe
+                    {
+                        sticker.receive_memory(memory);
+                    }
+                }
                 News::CutOut(id, cutout) => {
                     let cancelled = self.workers.is_cancelled();
                     self.cutting = None;
@@ -402,7 +413,7 @@ impl App {
                 News::Dressed {
                     id,
                     cutout,
-                    style,
+                    recipe,
                     sticker: finished,
                 } => {
                     self.quick_busy = false;
@@ -411,13 +422,24 @@ impl App {
                         && let Some(current) = &sticker.cutout
                         && Arc::ptr_eq(current, &cutout)
                     {
-                        sticker.receive_sticker(style, finished);
+                        sticker.receive_sticker(recipe.style, finished);
                     }
                 }
             }
         }
+        self.save_memory();
         self.give_work();
         self.show_all();
+    }
+
+    /// Only the selected sticker keeps its cutout, since a change there must be
+    /// seen at once. The others read theirs from the cache if needed.
+    fn save_memory(&mut self) {
+        for sticker in &mut self.stickers {
+            if Some(sticker.id) != self.selected {
+                sticker.save_memory();
+            }
+        }
     }
 
     fn receive_image(&mut self, file: PathBuf, opened: Result<Opened>) {
@@ -440,8 +462,8 @@ impl App {
         if self.cutting.is_none()
             && let Some(sticker) = self.first_that(Sticker::needs_cutout)
         {
-            let (id, file, options) = (sticker.id, sticker.file.clone(), sticker.options.clone());
-            self.workers.cut_out(id, file, options);
+            let (id, file, recipe) = (sticker.id, sticker.file.clone(), sticker.recipe.clone());
+            self.workers.cut_out(id, file, recipe);
             self.cutting = Some(id);
             self.progress = "Starting…".to_string();
         }
@@ -451,11 +473,12 @@ impl App {
         if let Some(file) = self.to_open.pop_front() {
             self.workers.open(file);
             self.quick_busy = true;
-        } else if let Some(sticker) = self.first_that(Sticker::needs_effects)
-            && let Some(cutout) = &sticker.cutout
-        {
-            let style = sticker.style.clone();
-            self.workers.dress(sticker.id, cutout.clone(), style);
+        } else if let Some(sticker) = self.first_that(Sticker::needs_quick_task) {
+            let recipe = sticker.recipe.clone();
+            match &sticker.cutout {
+                Some(cutout) => self.workers.dress(sticker.id, cutout.clone(), recipe),
+                None => self.workers.recall(sticker.id, recipe),
+            }
             self.quick_busy = true;
         }
     }
@@ -534,7 +557,7 @@ impl App {
             Status::Failed
         } else if sticker.ready().is_some() {
             Status::Ready
-        } else if self.cutting == Some(sticker.id) || sticker.cutout.is_some() {
+        } else if self.cutting == Some(sticker.id) || sticker.needs_quick_task() {
             Status::Working
         } else {
             Status::Waiting
@@ -566,12 +589,14 @@ impl App {
 
         let message = if let Some(problem) = &sticker.problem {
             problem
+        } else if sticker.ready().is_some() {
+            ""
         } else if self.cutting == Some(sticker.id) {
             &self.progress
-        } else if sticker.cutout.is_none() {
+        } else if sticker.needs_cutout() {
             "Waiting…"
         } else if sticker.finished.is_none() {
-            "Drawing the effects…"
+            "Almost there…"
         } else {
             "" // the previous version stays there while the next one is made
         };
@@ -579,7 +604,11 @@ impl App {
             window.set_picture(sticker.picture.clone());
         }
         window.set_has_background(sticker.has_background);
-        let choices = to_choices(&sticker.options, &sticker.style, sticker.has_background);
+        let choices = to_choices(
+            &sticker.recipe.options,
+            &sticker.recipe.style,
+            sticker.has_background,
+        );
         window.set_choices(choices);
         window.set_message(capitalize(message).into());
         window.set_details(sticker.ready().map(describe).unwrap_or_default().into());

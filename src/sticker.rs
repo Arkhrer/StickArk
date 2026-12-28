@@ -1,6 +1,7 @@
 //! Puts all the steps together: from a cutout to a finished sticker.
 
 use image::RgbaImage;
+use serde::{Deserialize, Serialize};
 
 use crate::outline::{line, outline, solid_shape};
 use crate::paint::{BLACK, WHITE, paint_behind};
@@ -12,7 +13,8 @@ use crate::shadow::add_soft_shadow;
 const MARGIN: u32 = 16; // free space around the outline, for the shadow
 
 /// Which effects to draw. Widths are in sticker pixels, and 0 turns them off.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)] // what is missing in a saved file
 pub struct Style {
     pub line: u32,
     pub outline: u32,
