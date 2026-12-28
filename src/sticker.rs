@@ -4,12 +4,13 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use crate::color::Rgb;
-use crate::outline::{line, outline, solid_shape};
-use crate::paint::{WHITE, paint_behind};
+use crate::outline::{distance_for_outline, line, solid_shape};
+use crate::paint::paint_behind;
 use crate::prepare::{
     Bounds, DRAWING_SCALE, center_on_canvas, crop, premultiply, shrink_to_sticker, unpremultiply,
 };
 use crate::shadow::Shadow;
+use crate::texture::Texture;
 
 const MARGIN: u32 = 16; // free space around the outline, for the shadow
 
@@ -20,6 +21,7 @@ pub struct Style {
     pub line: u32,
     pub line_color: Rgb,
     pub outline: u32,
+    pub texture: Texture,
     #[serde(deserialize_with = "Shadow::read")]
     pub shadow: Shadow,
 }
@@ -30,6 +32,7 @@ impl Default for Style {
             line: 2,
             line_color: [0, 0, 0],
             outline: 14,
+            texture: Texture::Plain,
             shadow: Shadow::Soft,
         }
     }
@@ -53,8 +56,11 @@ pub fn draw(cutout: &RgbaImage, bounds: Bounds, style: &Style) -> RgbaImage {
         paint_behind(&mut drawing, color, &line(&solid, line_width));
     }
     if style.outline > 0 {
-        let outline = outline(&solid, line_width + outline_width);
-        paint_behind(&mut drawing, WHITE, &outline);
+        let reach = line_width + style.texture.reach(outline_width);
+        let distance = distance_for_outline(&solid, reach).map(|distance| distance - line_width);
+        style
+            .texture
+            .paint_outline(&mut drawing, &distance, outline_width);
     }
     style.shadow.paint(&mut drawing, scale);
     unpremultiply(&shrink_to_sticker(&drawing))

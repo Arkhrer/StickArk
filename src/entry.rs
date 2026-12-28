@@ -15,11 +15,19 @@ use crate::pack::FinishedSticker;
 use crate::picture::Treatment;
 use crate::shadow::Shadow;
 use crate::sticker::Style;
+use crate::texture::Texture;
 use crate::window::Choices;
 use crate::worker::{Memory, Opened};
 
 // In the order of the lists in ui/options.slint.
 const METHODS: [Method; 4] = [Method::Ben3, Method::Birefnet, Method::Isnet, Method::Vote];
+const TEXTURES: [Texture; 5] = [
+    Texture::Plain,
+    Texture::Paper,
+    Texture::Torn,
+    Texture::Vinyl,
+    Texture::Holographic,
+];
 const SHADOWS: [Shadow; 3] = [Shadow::None, Shadow::Soft, Shadow::Hard];
 const THUMBNAIL_SIZE: u32 = 128;
 /// Longer animations start with their best loop, in milliseconds.
@@ -101,6 +109,10 @@ impl Sticker {
             line: choices.line as u32,
             line_color: from_slint_color(choices.line_color),
             outline: choices.outline as u32,
+            texture: TEXTURES
+                .get(choices.texture as usize)
+                .copied()
+                .unwrap_or_default(),
             shadow: SHADOWS
                 .get(choices.shadow as usize)
                 .copied()
@@ -249,6 +261,9 @@ pub fn to_choices(options: &Options, style: &Style, has_background: bool) -> Cho
     let method = METHODS
         .iter()
         .position(|&method| Some(method) == treatment.method);
+    let texture = TEXTURES
+        .iter()
+        .position(|&texture| texture == style.texture);
     let shadow = SHADOWS.iter().position(|&shadow| shadow == style.shadow);
     Choices {
         remove_background: has_background && treatment.method.is_some(),
@@ -260,6 +275,7 @@ pub fn to_choices(options: &Options, style: &Style, has_background: bool) -> Cho
         line: style.line as f32,
         line_color: to_slint_color(style.line_color),
         outline: style.outline as f32,
+        texture: texture.unwrap_or(0) as i32,
         shadow: shadow.unwrap_or(0) as i32,
     }
 }
@@ -319,11 +335,13 @@ mod tests {
         choices.method = 2;
         choices.outline = 20.0;
         choices.shadow = 2;
+        choices.texture = 3;
         choices.line_color = Color::from_rgb_u8(1, 2, 3);
         sticker.apply(&choices);
 
         assert_eq!(sticker.recipe.options.treatment.method, Some(Method::Isnet));
         assert_eq!(sticker.recipe.style.shadow, Shadow::Hard);
+        assert_eq!(sticker.recipe.style.texture, Texture::Vinyl);
         assert!(sticker.recipe.options.timing.find_loop); // was not touched
         assert_eq!(
             to_choices(&sticker.recipe.options, &sticker.recipe.style, true),

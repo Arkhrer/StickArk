@@ -1,6 +1,7 @@
 //! A rectangle of values, one per pixel: a mask, a distance, an opacity.
 
-use image::{ImageBuffer, Luma, imageops};
+use image::imageops::{self, GaussianBlurParameters};
+use image::{ImageBuffer, Luma};
 use rayon::prelude::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +22,23 @@ impl<T: Send> Grid<T> {
             .into_par_iter()
             .flat_map_iter(|y| (0..width).map(move |x| value(x, y)))
             .collect();
+        Self {
+            width,
+            height,
+            cells,
+        }
+    }
+}
+
+impl<T> Grid<T> {
+    /// Like `from_fn`, but one pixel after the other, row by row.
+    pub fn in_order(width: u32, height: u32, mut value: impl FnMut(u32, u32) -> T) -> Self {
+        let mut cells = Vec::with_capacity(width as usize * height as usize);
+        for y in 0..height {
+            for x in 0..width {
+                cells.push(value(x, y));
+            }
+        }
         Self {
             width,
             height,
@@ -154,13 +172,39 @@ impl Grid<f32> {
 
     /// Gaussian blur; `sigma` is in pixels.
     pub fn blur(&self, sigma: f32) -> Self {
-        let image: ImageBuffer<Luma<f32>, _> =
-            ImageBuffer::from_raw(self.width, self.height, self.cells.as_slice())
-                .expect("a grid always has width * height cells");
         Self {
-            cells: imageops::blur(&image, sigma).into_raw(),
+            cells: imageops::blur(&self.as_image(), sigma).into_raw(),
             ..*self
         }
+    }
+
+    /// Gaussian blur, with a different `sigma` across and down.
+    pub fn blur_unevenly(&self, across: f32, down: f32) -> Self {
+        // the library asks for the size of the window, and finds sigma with this
+        // same formula
+        let window = |sigma: f32| 2.0 * ((sigma - 0.8) / 0.3 + 1.0) + 1.0;
+        let sigmas =
+            GaussianBlurParameters::new_anisotropic_kernel_size(window(across), window(down));
+        Self {
+            cells: imageops::blur_advanced(&self.as_image(), sigmas).into_raw(),
+            ..*self
+        }
+    }
+
+    fn as_image(&self) -> ImageBuffer<Luma<f32>, &[f32]> {
+        ImageBuffer::from_raw(self.width, self.height, self.cells.as_slice())
+            .expect("a grid always has width * height cells")
+    }
+
+    /// How much the value grows from left to right and from top to bottom.
+    pub fn slope(&self) -> Grid<(f32, f32)> {
+        let (right, bottom) = (self.width - 1, self.height - 1);
+        Grid::in_order(self.width, self.height, |x, y| {
+            let (left, up) = (x.saturating_sub(1), y.saturating_sub(1));
+            let across = self.get((x + 1).min(right), y) - self.get(left, y);
+            let down = self.get(x, (y + 1).min(bottom)) - self.get(x, up);
+            (across / 2.0, down / 2.0)
+        })
     }
 }
 
@@ -242,6 +286,22 @@ mod tests {
             [0, 3, 4, 7].map(|x| smooth.get(x, 1)),
             [0.0, 0.25, 0.75, 1.0]
         );
+    }
+
+    #[test]
+    fn uneven_blur_is_wider_in_one_direction() {
+        let dot = Grid::from_fn(41, 41, |x, y| if (x, y) == (20, 20) { 1.0 } else { 0.0 });
+        let same = dot.blur_unevenly(3.0, 3.0);
+        assert!((same.get(23, 20) - dot.blur(3.0).get(23, 20)).abs() < 1e-3);
+
+        let wide = dot.blur_unevenly(4.0, 1.2);
+        assert!(wide.get(24, 20) > 10.0 * wide.get(20, 24));
+    }
+
+    #[test]
+    fn slope_points_to_larger_values() {
+        let hill = Grid::from_fn(5, 5, |x, y| 3.0 * x as f32 - y as f32);
+        assert_eq!(hill.slope().get(2, 2), (3.0, -1.0));
     }
 
     #[test]

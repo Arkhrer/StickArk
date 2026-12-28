@@ -1,5 +1,7 @@
 //! Puts color behind what is already drawn.
 
+use std::iter;
+
 use image::{Rgba, Rgba32FImage};
 
 use crate::grid::Grid;
@@ -11,8 +13,17 @@ pub const WHITE: Color = [1.0; 3];
 /// Paints `color` behind the drawing. `opacity` says how much paint each pixel
 /// gets, and it only shows where the drawing lets it through.
 pub fn paint_behind(drawing: &mut Rgba32FImage, color: Color, opacity: &Grid<f32>) {
-    let [red, green, blue] = color;
-    for (pixel, opacity) in drawing.pixels_mut().zip(opacity.values()) {
+    paint(drawing, iter::repeat(color), opacity);
+}
+
+/// The same, with a color for each pixel.
+pub fn paint_pattern_behind(drawing: &mut Rgba32FImage, colors: &Grid<Color>, opacity: &Grid<f32>) {
+    paint(drawing, colors.values(), opacity);
+}
+
+fn paint(drawing: &mut Rgba32FImage, colors: impl Iterator<Item = Color>, opacity: &Grid<f32>) {
+    let paints = colors.zip(opacity.values());
+    for (pixel, ([red, green, blue], opacity)) in drawing.pixels_mut().zip(paints) {
         let Rgba([r, g, b, a]) = *pixel;
         let visible = opacity * (1.0 - a);
         *pixel = Rgba([

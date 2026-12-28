@@ -15,6 +15,7 @@ use crate::pack::{AnimationInfo, FinishedSticker, LOW_QUALITY, PackInfo, write_p
 use crate::picture::Treatment;
 use crate::shadow::Shadow;
 use crate::sticker::Style;
+use crate::texture::Texture;
 use crate::window;
 
 /// Turns images into stickers.
@@ -63,6 +64,9 @@ struct Args {
     /// Width of the white outline, in pixels (0 for none)
     #[arg(long, default_value_t = Style::default().outline, value_parser = clap::value_parser!(u32).range(0..=60))]
     outline: u32,
+    /// What the outline is made of
+    #[arg(long, value_enum, default_value_t = Style::default().texture)]
+    texture: Texture,
     /// The shadow behind the sticker
     #[arg(long, value_enum, default_value_t = Style::default().shadow)]
     shadow: Shadow,
@@ -156,6 +160,7 @@ fn make(args: &Args, sources: Vec<Source>) -> Result<Vec<FinishedSticker>> {
         line: args.line,
         line_color: args.line_color,
         outline: args.outline,
+        texture: args.texture,
         shadow: args.shadow,
     };
     let mut maker = Maker::new(processor, Arc::new(show_progress));

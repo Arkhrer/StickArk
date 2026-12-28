@@ -15,7 +15,8 @@ export struct Choices {
     line: float,
     line-color: color,
     outline: float,
-    shadow: int, // the position in the list below
+    texture: int, // these two are positions in the lists below
+    shadow: int,
 }
 
 component Heading inherits Text {
@@ -74,7 +75,7 @@ export component OptionsPanel inherits ScrollArea {
 
     VerticalLayout {
         padding-right: 14px;
-        spacing: 10px;
+        spacing: 9px;
         alignment: start;
 
         Heading { title: @tr("Image"); }
@@ -153,11 +154,25 @@ export component OptionsPanel inherits ScrollArea {
         }
 
         Pixels {
-            label: @tr("White outline");
+            label: @tr("Outline");
             maximum: 40;
             enabled: root.enabled;
             value <=> root.choices.outline;
             edited => { root.edited(); }
+        }
+
+        ComboBox {
+            label: @tr("Texture of the outline");
+            enabled: root.enabled && root.choices.outline > 0;
+            model: [
+                @tr("Plain outline"),
+                @tr("Paper"),
+                @tr("Torn paper"),
+                @tr("Vinyl"),
+                @tr("Holographic"),
+            ];
+            current-index <=> root.choices.texture;
+            selected => { root.edited(); }
         }
 
         ComboBox {

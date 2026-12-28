@@ -35,6 +35,7 @@ mod shadow;
 mod steady;
 mod sticker;
 mod strip;
+mod texture;
 mod timing;
 mod webp;
 mod white_outline;

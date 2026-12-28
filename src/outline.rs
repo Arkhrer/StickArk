@@ -26,12 +26,13 @@ pub fn line(solid: &Mask, width: f32) -> Grid<f32> {
     grow(solid, width).combine(&grow(&hollow, RIM), f32::min)
 }
 
-/// A border of the given width, in pixels, that skips over narrow gaps.
-pub fn outline(solid: &Mask, width: f32) -> Grid<f32> {
+/// How far each pixel is from the shape, skipping over narrow gaps. The outline
+/// goes over what is near. Exact up to `limit`, in pixels.
+pub fn distance_for_outline(solid: &Mask, limit: f32) -> Grid<f32> {
     let blurred = solid.to_opacity().blur(SMOOTHING);
     // the blur also eats thin tips; put back what was solid from the start
     let shape = blurred.combine(solid, |opacity, inside| inside || opacity >= 0.5);
-    grow(&shape, width)
+    distance_to(&shape, limit.ceil() as u32 + 1)
 }
 
 /// Extends the shape in every direction, with a soft edge.
@@ -52,12 +53,13 @@ mod tests {
     }
 
     #[test]
-    fn outline_has_the_requested_width() {
-        let outline = outline(&square(), 6.0);
+    fn outline_skips_narrow_gaps() {
+        // the same square with a cut 2 pixels wide
+        let cut = square().without(&Mask::from_fn(60, 60, |x, _| (29..31).contains(&x)));
+        let distance = distance_for_outline(&cut, 6.0);
 
-        assert_eq!(outline.get(15, 30), 1.0); // 5 pixels away
-        assert_eq!(outline.get(14, 30), 0.5); // 6: the soft edge
-        assert_eq!(outline.get(13, 30), 0.0); // 7 pixels away
+        assert_eq!(distance.get(15, 30), 5.0);
+        assert_eq!(distance.get(30, 30), 0.0); // inside the cut
     }
 
     #[test]
