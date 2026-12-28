@@ -12,6 +12,7 @@ export component MainWindow inherits Window {
     in property <int> animated-count;
     in property <bool> animated-tab;
     in property <image> picture;
+    in property <bool> playing; // whether the picture is moving
     in property <string> message;
     in property <string> details;
     in property <bool> has-background;
@@ -98,6 +99,7 @@ export component MainWindow inherits Window {
                     Preview {
                         vertical-stretch: 1;
                         picture: root.picture;
+                        playing: root.playing;
                         details: root.details;
                         message: root.message != "" ? root.message
                             : root.selected < 0 ? @tr("Use “Add images” to start")

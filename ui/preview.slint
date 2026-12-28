@@ -5,6 +5,7 @@ enum Backdrop { light, dark, checkers }
 /// The sticker over the backgrounds it will meet in WhatsApp.
 export component Preview inherits VerticalLayout {
     in property <image> picture;
+    in property <bool> playing;
     in property <string> message;
     in property <string> details;
     property <Backdrop> backdrop: light;
@@ -70,10 +71,12 @@ export component Preview inherits VerticalLayout {
             height: self.side;
             source: root.picture;
             image-fit: contain;
-            opacity: root.message == "" ? 1 : 0.45;
+            opacity: root.message == "" || root.playing ? 1 : 0.45;
         }
 
         if root.message != "": Rectangle {
+            // out of the way when there is something to watch
+            y: root.playing ? parent.height - self.height - 12px : (parent.height - self.height) / 2;
             width: min(label.preferred-width + 32px, parent.width - 48px);
             height: label.preferred-height + 24px;
             border-radius: 8px;

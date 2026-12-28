@@ -26,11 +26,16 @@ impl Strip {
         let samples: Vec<&RgbImage> = film.frames.iter().map(|frame| &frame.sample).collect();
         let best_loop = find_loop(&samples, &durations, LONGEST_PART);
         let frames = film.frames.par_iter();
-        Ok(Self {
-            frames: frames.map(|frame| shrink(&frame.image)).collect(),
+        let frames = frames.map(|frame| shrink(&frame.image)).collect();
+        Ok(Self::new(frames, durations, best_loop))
+    }
+
+    pub fn new(frames: Vec<RgbaImage>, durations: Vec<u32>, best_loop: (u32, u32)) -> Self {
+        Self {
+            frames,
             durations,
             best_loop,
-        })
+        }
     }
 
     pub fn length(&self) -> u32 {
@@ -102,11 +107,7 @@ mod tests {
     use super::*;
 
     fn strip() -> Strip {
-        Strip {
-            frames: Vec::new(),
-            durations: vec![100; 20],
-            best_loop: (300, 1300),
-        }
+        Strip::new(Vec::new(), vec![100; 20], (300, 1300))
     }
 
     #[test]

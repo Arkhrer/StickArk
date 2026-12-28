@@ -18,7 +18,7 @@ use slint::{ComponentHandle, Image, Model, Timer, TimerMode, VecModel};
 use crate::entry::{Sticker, name_of, to_choices, to_slint};
 use crate::maker::{Options, Timing};
 use crate::pack::{FinishedSticker, LOW_QUALITY, PackInfo, write_pack};
-use crate::player::Player;
+use crate::player::{PartPlayer, Player, StickerPlayer};
 use crate::session::{SavedSticker, Session, Storage};
 use crate::sticker::Style;
 use crate::strip::Strip;
@@ -151,11 +151,20 @@ enum PendingImage {
     Saved(SavedSticker),
 }
 
+/// What to play for a sticker.
+#[derive(Clone, Copy, PartialEq)]
+enum Scene {
+    /// A part of the original, while there is no sticker to show.
+    Original((u32, u32)),
+    /// The finished sticker, by its version.
+    Sticker(u32),
+}
+
 /// The animation in the preview.
 struct Playing {
     id: i32,
-    version: u32,
-    player: Player,
+    scene: Scene,
+    player: Box<dyn Player>,
     /// Where the sticker starts in the original animation.
     start: u32,
     /// The moment on the screen, in the original animation.
@@ -166,7 +175,7 @@ struct Playing {
 struct Unrolled {
     id: i32,
     /// `None` if it could not be read.
-    strip: Option<Strip>,
+    strip: Option<Rc<Strip>>,
 }
 
 /// A change in the part that is still under the mouse.
@@ -502,7 +511,7 @@ impl App {
     }
 
     /// The selected sticker and its frames, if they were already read.
-    fn selected_strip(&self) -> Option<(&Sticker, &Strip)> {
+    fn selected_strip(&self) -> Option<(&Sticker, &Rc<Strip>)> {
         let sticker = self.selected_sticker()?;
         let unrolled = self.unrolled.as_ref()?;
         let strip = unrolled.strip.as_ref()?;
@@ -651,9 +660,38 @@ impl App {
     }
 
     fn is_playing(&self, sticker: &Sticker) -> bool {
-        self.playing
-            .as_ref()
-            .is_some_and(|playing| (playing.id, playing.version) == (sticker.id, sticker.version))
+        self.playing.as_ref().is_some_and(|playing| {
+            playing.id == sticker.id && Some(playing.scene) == self.scene_of(sticker)
+        })
+    }
+
+    /// `None` if the sticker is still, or if its frames were not read yet.
+    fn scene_of(&self, sticker: &Sticker) -> Option<Scene> {
+        if let Some((_, finished)) = &sticker.finished {
+            return finished
+                .animation
+                .as_ref()
+                .map(|_| Scene::Sticker(sticker.version));
+        }
+        let (selected, strip) = self.selected_strip()?;
+        let part = strip.part(&selected.recipe.options.timing);
+        (selected.id == sticker.id).then_some(Scene::Original(part))
+    }
+
+    /// Starts a scene, and tells where it is in the original animation.
+    fn player_for(&self, sticker: &Sticker, scene: Scene) -> Option<(Box<dyn Player>, u32)> {
+        match scene {
+            Scene::Original(part) => {
+                let (_, strip) = self.selected_strip()?;
+                Some((Box::new(PartPlayer::new(strip.clone(), part)), part.0))
+            }
+            Scene::Sticker(_) => {
+                let (_, finished) = sticker.finished.as_ref()?;
+                let start = finished.animation.as_ref()?.start;
+                let player = StickerPlayer::new(finished.file.clone())?;
+                Some((Box::new(player), start))
+            }
+        }
     }
 
     /// Plays the selected sticker, if it is animated and not playing already.
@@ -661,27 +699,21 @@ impl App {
         if self.drag.is_some() {
             return; // the preview is showing the frame under the mouse
         }
-        let selected = self
-            .in_tab()
-            .find(|sticker| Some(sticker.id) == self.selected);
-        let Some(sticker) = selected else {
+        let Some(sticker) = self.selected_sticker() else {
             return self.stop_playing();
         };
-        let Some((_, finished)) = &sticker.finished else {
-            return self.stop_playing();
-        };
-        let Some(animation) = &finished.animation else {
+        let Some(scene) = self.scene_of(sticker) else {
             return self.stop_playing();
         };
         if !self.is_playing(sticker) {
-            let playing = Player::new(finished.file.clone()).map(|player| Playing {
+            let player = self.player_for(sticker, scene);
+            self.playing = player.map(|(player, start)| Playing {
                 id: sticker.id,
-                version: sticker.version,
+                scene,
                 player,
-                start: animation.start,
-                position: animation.start,
+                start,
+                position: start,
             });
-            self.playing = playing;
             self.play_next_frame();
         }
     }
@@ -744,11 +776,9 @@ impl App {
                     if let Err(error) = &strip {
                         self.notice = format!("{error:#}");
                     }
-                    self.show_film(strip.as_ref().ok());
-                    self.unrolled = Some(Unrolled {
-                        id,
-                        strip: strip.ok(),
-                    });
+                    let strip = strip.ok().map(Rc::new);
+                    self.show_film(strip.as_deref());
+                    self.unrolled = Some(Unrolled { id, strip });
                 }
                 News::Extracted(name, Ok(file)) => self.to_open.push_back(Pending {
                     image: PendingImage::New { file, name },
@@ -1022,9 +1052,11 @@ impl App {
         } else {
             "" // the previous version stays there while the next one is made
         };
-        if !self.is_playing(sticker) {
+        let playing = self.is_playing(sticker);
+        if !playing {
             window.set_picture(sticker.picture.clone());
         }
+        window.set_playing(playing);
         window.set_has_background(sticker.has_background);
         let choices = to_choices(
             &sticker.recipe.options,
