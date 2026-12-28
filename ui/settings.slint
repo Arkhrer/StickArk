@@ -1,5 +1,5 @@
 import { AboutSlint } from "std-widgets.slint";
-import { Button, ComboBox, Heading } from "controls.slint";
+import { Button, CheckBox, ComboBox, Heading } from "controls.slint";
 import { Look, Theme } from "theme.slint";
 
 @rust-attr(derive(serde::Deserialize, serde::Serialize))
@@ -13,6 +13,7 @@ export enum LanguageChoice { system, english, portuguese }
 export struct Settings {
     look: Look,
     language: LanguageChoice,
+    cpu-only: bool, // never use the graphics card
 }
 
 component Field inherits HorizontalLayout {
@@ -37,6 +38,7 @@ component Note inherits Text {
 
 export component SettingsWindow inherits Window {
     in-out property <Settings> settings;
+    in property <bool> has-graphics-card: true;
     in property <string> version;
     callback edited();
     callback dismiss();
@@ -94,6 +96,26 @@ export component SettingsWindow inherits Window {
                         root.edited();
                     }
                 }
+            }
+
+            Rectangle { height: 4px; }
+
+            Heading { title: @tr("AI models"); }
+
+            CheckBox {
+                text: @tr("Use the graphics card");
+                enabled: root.has-graphics-card;
+                checked: root.has-graphics-card && !root.settings.cpu-only;
+                toggled => {
+                    root.settings.cpu-only = !self.checked;
+                    root.edited();
+                }
+            }
+
+            Note {
+                text: root.has-graphics-card
+                    ? @tr("BEN3 takes about 5 GB of its memory, and BiRefNet, 13 GB. Without the card everything still works, but takes longer. A change is valid from the next image on.")
+                    : @tr("No graphics card was found, so the processor does everything.");
             }
 
             Rectangle { height: 4px; }

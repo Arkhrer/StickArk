@@ -137,7 +137,7 @@ fn infer(session: &mut Session, shape: [usize; 4], input: &[f32]) -> ort::Result
 
 /// Many systems without a graphics card have a Vulkan driver that imitates
 /// one, and it is far slower than using the CPU directly.
-fn has_graphics_card() -> bool {
+pub fn has_graphics_card() -> bool {
     if !cfg!(target_os = "linux") {
         return true; // only Linux lists the cards this way
     }

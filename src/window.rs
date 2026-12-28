@@ -18,7 +18,7 @@ use slint::{CloseRequestResponse, ComponentHandle, Image, Model, Timer, TimerMod
 
 use crate::color::{read_color, write_color};
 use crate::correction::{Canvas, Correction, Stroke};
-use crate::engine::Processor;
+use crate::engine::{Processor, has_graphics_card};
 use crate::entry::{Sticker, from_slint_color, name_of, to_choices, to_slint, to_slint_color};
 use crate::language::{self, decimal, tr, tr_with};
 use crate::maker::{Cutout, Options, Timing};
@@ -62,6 +62,7 @@ pub fn run(files: &[PathBuf]) -> Result<()> {
     };
     apply(&settings)?;
     settings_window.set_settings(settings.clone());
+    settings_window.set_has_graphics_card(has_graphics_card());
     settings_window.set_version(env!("CARGO_PKG_VERSION").into());
 
     let app = Rc::new(RefCell::new(App::new(&window, settings)));
@@ -1167,8 +1168,12 @@ impl App {
             && let Some(sticker) = self.first_that(Sticker::needs_cutout)
         {
             let (id, file, recipe) = (sticker.id, sticker.file.clone(), sticker.recipe.clone());
-            self.workers
-                .cut_out(id, file, recipe, Processor::GraphicsCard);
+            let processor = if self.settings.cpu_only {
+                Processor::Cpu
+            } else {
+                Processor::GraphicsCard
+            };
+            self.workers.cut_out(id, file, recipe, processor);
             self.cutting = Some(id);
             self.progress = tr("Starting…").to_string();
         }

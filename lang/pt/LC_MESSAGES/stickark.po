@@ -249,6 +249,18 @@ msgstr "Idioma"
 msgid "Same as the system"
 msgstr "Igual ao do sistema"
 
+msgid "AI models"
+msgstr "Modelos de IA"
+
+msgid "Use the graphics card"
+msgstr "Usar a placa de vídeo"
+
+msgid "BEN3 takes about 5 GB of its memory, and BiRefNet, 13 GB. Without the card everything still works, but takes longer. A change is valid from the next image on."
+msgstr "O BEN3 usa uns 5 GB da memória dela, e o BiRefNet, 13 GB. Sem a placa tudo continua funcionando, mas demora mais. A mudança vale a partir da próxima imagem."
+
+msgid "No graphics card was found, so the processor does everything."
+msgstr "Nenhuma placa de vídeo foi encontrada, então o processador faz tudo."
+
 msgid "About"
 msgstr "Sobre"
 

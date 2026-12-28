@@ -48,6 +48,7 @@ mod tests {
         let settings = Settings {
             look: Look::NothingNeutro,
             language: LanguageChoice::Portuguese,
+            cpu_only: true,
         };
         let text = serde_json::to_vec(&settings).unwrap();
         assert_eq!(parse(&text), settings);
@@ -58,6 +59,7 @@ mod tests {
         let settings = parse(br#"{"look": "nothing-neutro"}"#);
         assert_eq!(settings.look, Look::NothingNeutro);
         assert_eq!(settings.language, LanguageChoice::System);
+        assert!(!settings.cpu_only);
         assert_eq!(parse(b"{ damaged"), Settings::default());
     }
 }
