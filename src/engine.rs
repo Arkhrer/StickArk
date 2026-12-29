@@ -33,6 +33,7 @@ pub type Report = Arc<dyn Fn(&str, usize, usize) -> Result<()> + Send + Sync>;
 pub struct Engine {
     environment: Environment, // ONNX Runtime allows only one per program
     processor: Processor,
+    refused: Vec<PathBuf>, // the models that the graphics card could not run
     report: Report,
 }
 
@@ -44,14 +45,16 @@ impl Engine {
         let mut engine = Self {
             environment,
             processor: Processor::Cpu,
+            refused: Vec::new(),
             report,
         };
         engine.use_processor(preferred);
         Ok(engine)
     }
 
-    /// Changes where the next models run.
+    /// Changes where the next models run. Every model has a new chance.
     pub fn use_processor(&mut self, preferred: Processor) {
+        self.refused.clear();
         self.processor = preferred;
         if preferred == Processor::GraphicsCard && !has_graphics_card() {
             eprintln!("No graphics card found; using the CPU, which is slower.");
@@ -66,37 +69,46 @@ impl Engine {
     /// never more than one model in the memory of the graphics card.
     pub fn load(&mut self, model: &Model, shape: [usize; 4]) -> Result<LoadedModel<'_>> {
         let path = model.path(&self.report)?;
-        let session = match self.open(&path, shape) {
-            Err(error) if self.processor == Processor::GraphicsCard => {
-                self.leave_graphics_card(&error);
-                self.open(&path, shape)?
+        let mut processor = self.processor;
+        if self.refused.contains(&path) {
+            processor = Processor::Cpu;
+        }
+        let session = match self.open(&path, shape, processor) {
+            Err(error) if processor == Processor::GraphicsCard => {
+                self.refuse(&path, &error);
+                processor = Processor::Cpu;
+                self.open(&path, shape, processor)?
             }
             result => result?,
         };
         Ok(LoadedModel {
             engine: self,
             session,
+            processor,
             path,
             shape,
         })
     }
 
-    fn open(&self, model: &Path, shape: [usize; 4]) -> ort::Result<Session> {
+    fn open(&self, model: &Path, shape: [usize; 4], processor: Processor) -> ort::Result<Session> {
         // models that accept any size are faster when told which one to expect
         let [_, _, height, width] = shape.map(|side| side as i64);
         let mut builder = Session::builder(&self.environment)?
             .with_dimension_override(HEIGHT, height)?
             .with_dimension_override(WIDTH, width)?;
-        if self.processor == Processor::GraphicsCard {
+        if processor == Processor::GraphicsCard {
             builder = builder.with_execution_providers([graphics_card()])?;
         }
         builder.commit_from_file(model)
     }
 
-    fn leave_graphics_card(&mut self, error: &ort::Error) {
-        eprintln!("The graphics card could not run the model: {error}");
-        eprintln!("Using the CPU from now on, which is slower.");
-        self.processor = Processor::Cpu;
+    /// Remembers that the graphics card cannot run a model, almost always
+    /// because its memory is too small. The other models may still fit.
+    fn refuse(&mut self, model: &Path, error: &ort::Error) {
+        let name = model.file_stem().unwrap_or_default().to_string_lossy();
+        eprintln!("The graphics card could not run {name}: {error}");
+        eprintln!("Using the CPU for this model, which is slower.");
+        self.refused.push(model.to_path_buf());
     }
 }
 
@@ -104,6 +116,7 @@ impl Engine {
 pub struct LoadedModel<'e> {
     engine: &'e mut Engine,
     session: Session,
+    processor: Processor,
     path: PathBuf,
     shape: [usize; 4],
 }
@@ -111,12 +124,14 @@ pub struct LoadedModel<'e> {
 impl LoadedModel<'_> {
     /// Runs the model and returns its first output.
     ///
-    /// If the graphics card fails, the CPU takes over.
+    /// If the graphics card fails, the CPU takes over. A card without enough
+    /// memory always fails with an error, never with a wrong answer.
     pub fn run(&mut self, input: &[f32]) -> Result<Vec<f32>> {
         match infer(&mut self.session, self.shape, input) {
-            Err(error) if self.engine.processor == Processor::GraphicsCard => {
-                self.engine.leave_graphics_card(&error);
-                self.session = self.engine.open(&self.path, self.shape)?;
+            Err(error) if self.processor == Processor::GraphicsCard => {
+                self.engine.refuse(&self.path, &error);
+                self.processor = Processor::Cpu;
+                self.session = self.engine.open(&self.path, self.shape, self.processor)?;
                 Ok(infer(&mut self.session, self.shape, input)?)
             }
             result => Ok(result?),
