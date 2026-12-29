@@ -11,6 +11,12 @@ command="$HOME/.local/bin/stickark"
 entry="$data/applications/stickark.desktop"
 icon="$data/icons/hicolor/scalable/apps/stickark.svg"
 
+# KDE only looks for new icons when told that they changed
+refresh_icons() {
+    dbus-send --session --type=signal /KIconLoader \
+        org.kde.KIconLoader.iconChanged int32:0 2>/dev/null || true
+}
+
 if [[ "${1:-}" != --remove && ! -x "$here/stickark" ]]; then
     echo "The program is not in this folder. Run the install.sh of a package:" >&2
     echo "download one, or make it with tools/package.sh" >&2
@@ -25,6 +31,7 @@ rm -rf "$program"
 rm -f "$entry" "$icon"
 [[ -L "$command" ]] && rm "$command"
 if [[ "${1:-}" == --remove ]]; then
+    refresh_icons
     echo "Removed. The models, up to 1.6 GB, and your stickers are still in $data/stickark"
     exit
 fi
@@ -38,4 +45,5 @@ if [[ -e "$command" ]]; then
 else
     ln -s "$program/stickark" "$command"
 fi
+refresh_icons
 echo "Done: StickArk is in the menu, and this folder can be deleted."
