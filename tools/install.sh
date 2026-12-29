@@ -39,7 +39,19 @@ fi
 mkdir -p "$program" "$(dirname "$entry")" "$(dirname "$icon")" "$(dirname "$command")"
 cp -r "$here/." "$program/"
 cp "$here/stickark.svg" "$icon"
-sed "s|PROGRAM|$program/stickark|" "$here/stickark.desktop" >"$entry"
+cat >"$entry" <<END
+[Desktop Entry]
+Type=Application
+Name=StickArk
+Comment=Turns images and GIFs into stickers for WhatsApp and Discord
+Comment[pt_BR]=Transforma imagens e GIFs em stickers para WhatsApp e Discord
+Exec="$program/stickark" --window %F
+Icon=stickark
+Categories=Graphics;
+Keywords=sticker;figurinha;whatsapp;discord;
+MimeType=image/png;image/jpeg;image/webp;image/gif;
+StartupWMClass=stickark
+END
 if [[ -e "$command" ]]; then
     echo "$command already exists and was left alone."
 else
