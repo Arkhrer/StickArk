@@ -97,6 +97,7 @@ export component MainWindow inherits Window {
 
     title: root.project-name == "" ? "StickArk"
         : (root.unsaved ? "• " : "") + root.project-name + " — StickArk";
+    icon: @image-url("../assets/icon.png");
     preferred-width: 1100px;
     preferred-height: 720px;
     background: Theme.background;

@@ -12,4 +12,12 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN");
     }
+
+    // what Windows shows in its folders: the icon, the name and the version
+    #[cfg(windows)]
+    winresource::WindowsResource::new()
+        .set_icon("assets/icon.ico")
+        .set("ProductName", "StickArk")
+        .compile()
+        .expect("the icon could not be added to the program");
 }

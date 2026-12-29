@@ -7,6 +7,7 @@ export component AboutWindow inherits Window {
     callback dismiss();
 
     title: @tr("About StickArk");
+    icon: @image-url("../assets/icon.png");
     width: 400px;
     background: Theme.background;
     default-font-family: Theme.font;
@@ -25,11 +26,22 @@ export component AboutWindow inherits Window {
             padding: 16px;
             spacing: 10px;
 
-            Text {
-                text: "StickArk " + root.version;
-                color: Theme.foreground;
-                font-size: 1.3rem;
-                font-weight: 600;
+            HorizontalLayout {
+                spacing: 12px;
+
+                Image {
+                    source: root.icon;
+                    width: 56px;
+                    height: 56px;
+                }
+
+                Text {
+                    text: "StickArk " + root.version;
+                    color: Theme.foreground;
+                    font-size: 1.3rem;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
             }
 
             Note { text: @tr("Turns images and GIFs into stickers for WhatsApp. It is not made by WhatsApp."); }

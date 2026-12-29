@@ -44,6 +44,8 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Opens the window with some images and waits until it is closed.
 pub fn run(files: &[PathBuf]) -> Result<()> {
     let window = MainWindow::new()?;
+    // how a Linux desktop connects the window to the entry in its menu
+    slint::set_xdg_app_id("stickark")?;
     let settings_window = SettingsWindow::new()?;
     let about_window = AboutWindow::new()?;
     // nothing was chosen yet, so this is the language of the system
