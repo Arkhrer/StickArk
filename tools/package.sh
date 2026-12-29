@@ -16,7 +16,7 @@ name="stickark-$version-$system-x64"
 folder="$target/package/$name"
 rm -rf "$folder"
 mkdir -p "$folder"
-cp -r licenses "$folder/"
+cp -r LICENSE licenses "$folder/"
 
 # the libraries beside the program are links to a folder of whoever built it, so
 # -L copies what they point to

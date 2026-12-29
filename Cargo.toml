@@ -2,6 +2,10 @@
 name = "stickark"
 version = "0.1.0"
 edition = "2024"
+description = "Turns images and GIFs into stickers for WhatsApp and Discord"
+license = "MIT"
+repository = "https://github.com/Arkhrer/StickArk"
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"
