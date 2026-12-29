@@ -24,6 +24,8 @@ python=$(command -v python3 || command -v python)
 # -L copies what they point to
 if [[ $system == linux ]]; then
     cp -L "$target/release/stickark" "$target/release/libwebgpu_dawn.so" "$folder/"
+    cp tools/install.sh assets/stickark.desktop "$folder/"
+    cp assets/icon.svg "$folder/stickark.svg"
     strip "$folder/stickark"
     tar -C "$target/package" -czf "$target/package/$name.tar.gz" "$name"
 else

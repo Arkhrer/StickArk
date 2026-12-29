@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Puts StickArk in the menu, only for the current user. No password is needed.
+#
+#   ./install.sh             installs, or replaces an older version
+#   ./install.sh --remove    removes the program; stickers and settings stay
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+program="$HOME/.local/opt/stickark"
+command="$HOME/.local/bin/stickark"
+entry="$data/applications/stickark.desktop"
+icon="$data/icons/hicolor/scalable/apps/stickark.svg"
+
+if [[ "$here" == "$program" && "${1:-}" != --remove ]]; then
+    echo "This is the installed copy. Run install.sh from the new package." >&2
+    exit 1
+fi
+
+rm -rf "$program"
+rm -f "$entry" "$icon"
+[[ -L "$command" ]] && rm "$command"
+if [[ "${1:-}" == --remove ]]; then
+    echo "Removed. The models, up to 1.6 GB, and your stickers are still in $data/stickark"
+    exit
+fi
+
+mkdir -p "$program" "$(dirname "$entry")" "$(dirname "$icon")" "$(dirname "$command")"
+cp -r "$here/." "$program/"
+cp "$here/stickark.svg" "$icon"
+sed "s|PROGRAM|$program/stickark|" "$here/stickark.desktop" >"$entry"
+if [[ -e "$command" ]]; then
+    echo "$command already exists and was left alone."
+else
+    ln -s "$program/stickark" "$command"
+fi
+echo "Done: StickArk is in the menu, and this folder can be deleted."
