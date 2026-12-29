@@ -4,14 +4,14 @@ Turns images and GIFs into stickers for WhatsApp and Discord. An AI model remove
 the background, on your own computer, and StickArk draws the line, the white
 outline and the shadow.
 
-![A drawing of a cactus in a room and, beside it, the sticker of the cactus](docs/example.webp)
+![A picture of Oguri Cap with a red scribble behind her and, beside it, the sticker, without the scribble](docs/example.webp)
 
 - **Still and animated**, even together in the same pack.
 - **Your images stay with you.** The internet is only used to download the models.
 - **Any graphics card**, through Vulkan or Direct3D 12, and also without one.
 - **By window or by command line**, in English and in Portuguese.
 
-![The window of StickArk, with three stickers of a cactus](docs/window.webp)
+![The window of StickArk, with three stickers](docs/window.webp)
 
 ## Install
 
@@ -56,7 +56,7 @@ to upload in the settings of a server. Animations are limited to 5 seconds.
 
 ```sh
 stickark photo.png sticker.webp
-stickark a.png b.gif c.png pack.wastickers --title Cactus --author Ark
+stickark a.png b.gif c.png pack.wastickers --title "My stickers" --author Ark
 stickark a.png b.gif folder --discord
 stickark --help
 ```
@@ -94,4 +94,6 @@ The three that find the subject are **Built with DINOv3**, whose
 The interface is made with [Slint](https://slint.dev), and the models run on
 [ONNX Runtime](https://onnxruntime.ai), through [ort](https://ort.pyke.io).
 
-Use images that you have the right to use.
+The character in the pictures above is Oguri Cap, from *Uma Musume: Cinderella
+Gray*. She belongs to her owners, is here only as an example, and is not covered
+by the license of StickArk.
