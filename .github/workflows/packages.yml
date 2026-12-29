@@ -1,0 +1,45 @@
+# Builds the packages for other computers. It only runs when asked: in the page
+# of the project, Actions > Packages > Run workflow.
+name: Packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            runner: ubuntu-24.04
+          - system: windows
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install what the interface needs
+        if: matrix.system == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - name: Test
+        run: cargo test --locked
+      - name: Package
+        run: tools/package.sh
+      - name: Try the package
+        run: python tools/test_package.py target/package/stickark-*-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stickark-${{ matrix.system }}
+          path: |
+            target/package/*.tar.gz
+            target/package/*.zip
+          compression-level: 0
