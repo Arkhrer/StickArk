@@ -17,6 +17,8 @@ folder="$target/package/$name"
 rm -rf "$folder"
 mkdir -p "$folder"
 cp -r LICENSE licenses "$folder/"
+python=$(command -v python3 || command -v python)
+"$python" tools/library_licenses.py $system >"$folder/licenses/libraries/rust.txt"
 
 # the libraries beside the program are links to a folder of whoever built it, so
 # -L copies what they point to
