@@ -11,6 +11,11 @@ command="$HOME/.local/bin/stickark"
 entry="$data/applications/stickark.desktop"
 icon="$data/icons/hicolor/scalable/apps/stickark.svg"
 
+if [[ "${1:-}" != --remove && ! -x "$here/stickark" ]]; then
+    echo "The program is not in this folder. Run the install.sh of a package:" >&2
+    echo "download one, or make it with tools/package.sh" >&2
+    exit 1
+fi
 if [[ "$here" == "$program" && "${1:-}" != --remove ]]; then
     echo "This is the installed copy. Run install.sh from the new package." >&2
     exit 1
