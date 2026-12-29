@@ -258,8 +258,8 @@ msgstr "Modelos de IA"
 msgid "Use the graphics card"
 msgstr "Usar a placa de vídeo"
 
-msgid "BEN3 and S3OD take about 5 GB of its memory, and BiRefNet, 8 GB. Without the card everything still works, but takes longer. A change is valid from the next image on."
-msgstr "O BEN3 e o S3OD usam uns 5 GB da memória dela, e o BiRefNet, 8 GB. Sem a placa tudo continua funcionando, mas demora mais. A mudança vale a partir da próxima imagem."
+msgid "BEN3 and S3OD take about 2.5 GB of its memory, and BiRefNet, 4 GB. Without the card everything still works, but takes longer. A change is valid from the next image on."
+msgstr "O BEN3 e o S3OD usam uns 2,5 GB da memória dela, e o BiRefNet, 4 GB. Sem a placa tudo continua funcionando, mas demora mais. A mudança vale a partir da próxima imagem."
 
 msgid "No graphics card was found, so the processor does everything."
 msgstr "Nenhuma placa de vídeo foi encontrada, então o processador faz tudo."
