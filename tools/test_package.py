@@ -2,7 +2,8 @@
 """Checks that a package works: python tools/test_package.py FOLDER
 
 Makes two stickers from a drawing: one that only needs the program, and one that
-downloads a model (434 MB) and runs it without a graphics card.
+downloads a model (434 MB). On a computer without a graphics card, the program
+has to find that out by itself.
 """
 
 import struct
@@ -47,10 +48,10 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         drawing, sticker = Path(temporary) / "drawing.png", Path(temporary) / "sticker.webp"
         run("--version")
-        for background, options in ((b"\0\0\0\0", []), (b"\x60\xa0\x60\xff", ["--cpu"])):
+        for background in (b"\0\0\0\0", b"\x60\xa0\x60\xff"):
             draw(drawing, background)
             sticker.unlink(missing_ok=True)
-            run(drawing, sticker, "--no-enlarge", *options)
+            run(drawing, sticker, "--no-enlarge")
             content = sticker.read_bytes()
             assert content[:4] == b"RIFF" and content[8:12] == b"WEBP", "not a sticker"
             print("  made a sticker of", len(content), "bytes")

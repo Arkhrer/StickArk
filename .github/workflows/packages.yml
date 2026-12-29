@@ -31,7 +31,8 @@ jobs:
         if: matrix.system == 'linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Test
-        run: cargo test --locked
+        # in release mode, so that the package reuses what was compiled here
+        run: cargo test --locked --release
       - name: Package
         run: tools/package.sh
       - name: Try the package
