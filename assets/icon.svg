@@ -1,11 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <!-- a sticker with a face and a corner coming off -->
-  <path d="M128 14a114 114 0 1 0 114 114c0-8-1-16-2.500-23L151 16.500C143.500 14.800 136 14 128 14z" fill="#0f0f10"/>
-  <path d="M128 21a107 107 0 1 0 107 107c0-7-.7-13.700-2-20.300L148.300 23C141.700 21.700 135 21 128 21z" fill="#fff"/>
-  <path d="M128 41a87 87 0 1 0 87 87c0-6-.6-11.800-1.700-17.400L145.400 42.700C139.800 41.600 134 41 128 41z" fill="#d71921"/>
-  <path d="M145 20c4 26 3 52-6 78 33 15 65 18 97 11z" fill="#0f0f10"/>
-  <path d="M151 31c2.500 22 1.500 42-4.500 62 25 10.500 49.500 13 74.500 9z" fill="#e4e4e7"/>
-  <g fill="#0f0f10"><ellipse cx="92" cy="124" rx="11" ry="16"/><ellipse cx="152" cy="138" rx="11" ry="16" transform="rotate(4 152 138)"/></g>
-  <g fill="#fff"><circle cx="96" cy="117" r="4"/><circle cx="156" cy="131" r="4"/></g>
-  <path d="M94 160c10 20 36 24 50 8" fill="none" stroke="#0f0f10" stroke-width="9" stroke-linecap="round"/>
+  <!-- a square sticker with a corner coming off -->
+  <path d="M70 14h92l80 80v92a56 56 0 0 1-56 56H70a56 56 0 0 1-56-56V70a56 56 0 0 1 56-56z" fill="#0f0f10"/>
+  <path d="M70 21h89l76 76v89a49 49 0 0 1-49 49H70a49 49 0 0 1-49-49V70a49 49 0 0 1 49-49z" fill="#fff"/>
+  <path d="M72 42h109l33 33v109a30 30 0 0 1-30 30H72a30 30 0 0 1-30-30V72a30 30 0 0 1 30-30z" fill="#d71921"/>
+  <path d="M159 14l83 83h-55a28 28 0 0 1-28-28z" fill="#0f0f10"/>
+  <path d="M166 31l59 59h-38a21 21 0 0 1-21-21z" fill="#e4e4e7"/>
 </svg>
