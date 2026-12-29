@@ -43,11 +43,24 @@ def main():
 
     def run(*arguments):
         print(">", program.name, *arguments, flush=True)
-        subprocess.run([program, *arguments], check=True, timeout=1200)
+        # on Windows, what a program with windows says is lost unless captured
+        result = subprocess.run(
+            [program, *arguments],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1200,
+        )
+        for line in result.stdout.replace("\r", "\n").splitlines():
+            if line.strip() and "Downloading" not in line:
+                print("  " + line, flush=True)
+        result.check_returncode()
+        return result.stdout
 
     with tempfile.TemporaryDirectory() as temporary:
         drawing, sticker = Path(temporary) / "drawing.png", Path(temporary) / "sticker.webp"
-        run("--version")
+        assert "stickark" in run("--version"), "the program says nothing"
         for background in (b"\0\0\0\0", b"\x60\xa0\x60\xff"):
             draw(drawing, background)
             sticker.unlink(missing_ok=True)

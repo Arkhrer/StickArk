@@ -18,6 +18,7 @@ fn main() {
     winresource::WindowsResource::new()
         .set_icon("assets/icon.ico")
         .set("ProductName", "StickArk")
+        .set("FileDescription", "StickArk") // the name in the Task Manager
         .compile()
         .expect("the icon could not be added to the program");
 }
