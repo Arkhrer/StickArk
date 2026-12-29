@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use ort::environment::Environment;
 use ort::ep::webgpu::BufferCacheMode;
 use ort::ep::{ArbitrarilyConfigurableExecutionProvider, ExecutionProviderDispatch, WebGPU};
 use ort::logging::LogLevel;
+use ort::memory::DeviceType;
 use ort::session::Session;
 use ort::value::TensorRef;
 
@@ -30,8 +31,15 @@ pub enum Processor {
 /// done and how many there are. An error here interrupts the task.
 pub type Report = Arc<dyn Fn(&str, usize, usize) -> Result<()> + Send + Sync>;
 
+/// What all the models share. ONNX Runtime allows only one per program.
+static ENVIRONMENT: LazyLock<ort::Result<Environment>> = LazyLock::new(|| {
+    let environment = ort::init().with_telemetry(false).build()?;
+    environment.set_log_level(LogLevel::Fatal); // errors are reported here
+    Ok(environment)
+});
+
 pub struct Engine {
-    environment: Environment, // ONNX Runtime allows only one per program
+    environment: &'static Environment,
     processor: Processor,
     refused: Vec<PathBuf>, // the models that the graphics card could not run
     report: Report,
@@ -39,11 +47,8 @@ pub struct Engine {
 
 impl Engine {
     pub fn start(preferred: Processor, report: Report) -> Result<Self> {
-        let environment = ort::init().with_telemetry(false).build()?;
-        environment.set_log_level(LogLevel::Fatal); // errors are reported here
-
         let mut engine = Self {
-            environment,
+            environment: environment()?,
             processor: Processor::Cpu,
             refused: Vec::new(),
             report,
@@ -93,7 +98,7 @@ impl Engine {
     fn open(&self, model: &Path, shape: [usize; 4], processor: Processor) -> ort::Result<Session> {
         // models that accept any size are faster when told which one to expect
         let [_, _, height, width] = shape.map(|side| side as i64);
-        let mut builder = Session::builder(&self.environment)?
+        let mut builder = Session::builder(self.environment)?
             .with_dimension_override(HEIGHT, height)?
             .with_dimension_override(WIDTH, width)?;
         if processor == Processor::GraphicsCard {
@@ -163,15 +168,24 @@ fn infer(session: &mut Session, shape: [usize; 4], input: &[f32]) -> ort::Result
     Ok(values.to_vec())
 }
 
-/// Many systems without a graphics card have a Vulkan driver that imitates
-/// one, and it is far slower than using the CPU directly.
+fn environment() -> Result<&'static Environment> {
+    ENVIRONMENT.as_ref().map_err(|error| anyhow!("{error}"))
+}
+
+/// Many systems without a graphics card have a driver that imitates one, and it
+/// is far slower than using the CPU directly.
 pub fn has_graphics_card() -> bool {
-    if !cfg!(target_os = "linux") {
-        return true; // only Linux lists the cards this way
+    if cfg!(target_os = "linux") {
+        // the list below also has cards that only show the image on the screen
+        return fs::read_dir("/dev/dri").is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+        });
     }
-    fs::read_dir("/dev/dri").is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+    environment().is_ok_and(|environment| {
+        environment
+            .devices()
+            .any(|device| device.hardware_device().ty() == DeviceType::GPU)
     })
 }
